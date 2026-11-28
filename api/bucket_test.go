@@ -27,7 +27,6 @@ import (
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/gateway/miniogw"
-	"storj.io/minio/cmd"
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
 	"storj.io/minio/pkg/bucket/versioning"
 	"storj.io/minio/pkg/event"
@@ -38,9 +37,9 @@ import (
 type bucketObjectLayer struct {
 	*fakeObjectLayer
 
-	makeBucketWithLocation func(ctx context.Context, bucket string, opts cmd.BucketOptions) error
+	makeBucketWithLocation func(ctx context.Context, bucket string, opts objectlayer.BucketOptions) error
 	setBucketTagging       func(ctx context.Context, bucket string, t *tags.Tags) error
-	getBucketInfo          func(ctx context.Context, bucket string) (cmd.BucketInfo, error)
+	getBucketInfo          func(ctx context.Context, bucket string) (objectlayer.BucketInfo, error)
 	listObjects            func(ctx context.Context, bucket, prefix, marker, delimiter string, maxKeys int) (objectlayer.ListObjectsInfo, error)
 	listObjectVersions     func(ctx context.Context, bucket, prefix, marker, versionMarker, delimiter string, maxKeys int) (objectlayer.ListObjectVersionsInfo, error)
 	listObjectsV2          func(ctx context.Context, bucket, prefix, continuationToken, delimiter string, maxKeys int, fetchOwner bool, startAfter string) (objectlayer.ListObjectsV2Info, error)
@@ -58,11 +57,11 @@ func (f *bucketObjectLayer) ListObjectsV2(ctx context.Context, bucket, prefix, c
 	return f.listObjectsV2(ctx, bucket, prefix, continuationToken, delimiter, maxKeys, fetchOwner, startAfter)
 }
 
-func (f *bucketObjectLayer) GetBucketInfo(ctx context.Context, bucket string) (cmd.BucketInfo, error) {
+func (f *bucketObjectLayer) GetBucketInfo(ctx context.Context, bucket string) (objectlayer.BucketInfo, error) {
 	return f.getBucketInfo(ctx, bucket)
 }
 
-func (f *bucketObjectLayer) MakeBucketWithLocation(ctx context.Context, bucket string, opts cmd.BucketOptions) error {
+func (f *bucketObjectLayer) MakeBucketWithLocation(ctx context.Context, bucket string, opts objectlayer.BucketOptions) error {
 	return f.makeBucketWithLocation(ctx, bucket, opts)
 }
 
@@ -70,7 +69,7 @@ func TestCreateBucketInvalidObjectLockHeader(t *testing.T) {
 	var called bool
 	objectAPI := &bucketObjectLayer{
 		fakeObjectLayer: &fakeObjectLayer{},
-		makeBucketWithLocation: func(context.Context, string, cmd.BucketOptions) error {
+		makeBucketWithLocation: func(context.Context, string, objectlayer.BucketOptions) error {
 			called = true
 			return nil
 		},
@@ -88,7 +87,7 @@ func TestCreateBucketConfigurationLikeS3(t *testing.T) {
 	var called bool
 	objectAPI := &bucketObjectLayer{
 		fakeObjectLayer: &fakeObjectLayer{},
-		makeBucketWithLocation: func(context.Context, string, cmd.BucketOptions) error {
+		makeBucketWithLocation: func(context.Context, string, objectlayer.BucketOptions) error {
 			called = true
 			return nil
 		},
@@ -186,10 +185,10 @@ func TestCreateBucketConfigurationLikeS3(t *testing.T) {
 }
 
 func TestCreateBucketLocation(t *testing.T) {
-	var got cmd.BucketOptions
+	var got objectlayer.BucketOptions
 	objectAPI := &bucketObjectLayer{
 		fakeObjectLayer: &fakeObjectLayer{},
-		makeBucketWithLocation: func(_ context.Context, _ string, opts cmd.BucketOptions) error {
+		makeBucketWithLocation: func(_ context.Context, _ string, opts objectlayer.BucketOptions) error {
 			got = opts
 			if opts.Location == "invalid" {
 				return miniogw.ErrBucketInvalidPlacement
@@ -210,11 +209,11 @@ func TestCreateBucketLocation(t *testing.T) {
 		{"region", []byte("<CreateBucketConfiguration><LocationConstraint>us-west-2</LocationConstraint></CreateBucketConfiguration>"), "us-west-2"},
 		{"with tags", []byte("<CreateBucketConfiguration><LocationConstraint>Poland</LocationConstraint><Tags><Tag><Key>a</Key><Value>1</Value></Tag></Tags></CreateBucketConfiguration>"), "Poland"},
 	} {
-		got = cmd.BucketOptions{}
+		got = objectlayer.BucketOptions{}
 		header := http.Header{"X-Amz-Bucket-Object-Lock-Enabled": {"true"}}
 		resp := serve(t, objectAPI, http.MethodPut, "/bucket", header, tt.body)
 		require.Equal(t, http.StatusOK, resp.StatusCode, tt.name+": "+resp.Body)
-		require.Equal(t, cmd.BucketOptions{Location: tt.want, LockEnabled: true}, got, tt.name)
+		require.Equal(t, objectlayer.BucketOptions{Location: tt.want, LockEnabled: true}, got, tt.name)
 	}
 
 	body := []byte("<CreateBucketConfiguration><LocationConstraint>invalid</LocationConstraint></CreateBucketConfiguration>")
@@ -538,7 +537,7 @@ type copyingPutObjectLayer struct {
 	*fakeObjectLayer
 }
 
-func (copyingPutObjectLayer) PutObject(_ context.Context, bucket, object string, data *cmd.PutObjReader, _ objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
+func (copyingPutObjectLayer) PutObject(_ context.Context, bucket, object string, data *objectlayer.PutObjReader, _ objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
 	_, err := io.Copy(io.Discard, data)
 	return objectlayer.ObjectInfo{}, miniogw.ConvertError(err, bucket, object)
 }
@@ -557,10 +556,10 @@ func TestTruncatedBodyIsIncompleteBody(t *testing.T) {
 
 func TestDeleteObjectsLimits(t *testing.T) {
 	objectAPI := &fakeObjectLayer{
-		deleteObjects: func(_ context.Context, _ string, objects []cmd.ObjectToDelete, _ objectlayer.ObjectOptions) ([]cmd.DeletedObject, []cmd.DeleteObjectsError, error) {
-			deleted := make([]cmd.DeletedObject, len(objects))
+		deleteObjects: func(_ context.Context, _ string, objects []objectlayer.ObjectToDelete, _ objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError, error) {
+			deleted := make([]objectlayer.DeletedObject, len(objects))
 			for i, object := range objects {
-				deleted[i] = cmd.DeletedObject{ObjectName: object.ObjectName}
+				deleted[i] = objectlayer.DeletedObject{ObjectName: object.ObjectName}
 			}
 			return deleted, nil, nil
 		},
@@ -599,11 +598,11 @@ func TestDeleteObjectsLimits(t *testing.T) {
 func TestDeleteObjectsNotFound(t *testing.T) {
 	const versionID = "00000000000000000000000000000001"
 	objectAPI := &fakeObjectLayer{
-		deleteObjects: func(_ context.Context, bucket string, objects []cmd.ObjectToDelete, _ objectlayer.ObjectOptions) ([]cmd.DeletedObject, []cmd.DeleteObjectsError, error) {
-			return nil, []cmd.DeleteObjectsError{
-				{ObjectName: "missing", Error: cmd.ObjectNotFound{Bucket: bucket, Object: "missing"}},
-				{ObjectName: "versioned", VersionID: versionID, Error: cmd.VersionNotFound{Bucket: bucket, Object: "versioned", VersionID: versionID}},
-				{ObjectName: "locked", Error: cmd.PrefixAccessDenied{Bucket: bucket, Object: "locked"}},
+		deleteObjects: func(_ context.Context, bucket string, objects []objectlayer.ObjectToDelete, _ objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError, error) {
+			return nil, []objectlayer.DeleteObjectsError{
+				{ObjectName: "missing", Error: objectlayer.ObjectNotFound{Bucket: bucket, Object: "missing"}},
+				{ObjectName: "versioned", VersionID: versionID, Error: objectlayer.VersionNotFound{Bucket: bucket, Object: "versioned", VersionID: versionID}},
+				{ObjectName: "locked", Error: objectlayer.PrefixAccessDenied{Bucket: bucket, Object: "locked"}},
 			}, nil
 		},
 	}
@@ -624,8 +623,8 @@ func TestDeleteObjectsNotFound(t *testing.T) {
 func TestGetBucketAcl(t *testing.T) {
 	objectAPI := &bucketObjectLayer{
 		fakeObjectLayer: &fakeObjectLayer{},
-		getBucketInfo: func(_ context.Context, bucket string) (cmd.BucketInfo, error) {
-			return cmd.BucketInfo{Name: bucket}, nil
+		getBucketInfo: func(_ context.Context, bucket string) (objectlayer.BucketInfo, error) {
+			return objectlayer.BucketInfo{Name: bucket}, nil
 		},
 	}
 
@@ -644,7 +643,7 @@ func TestGetBucketLocation(t *testing.T) {
 		getBucketLocation: func(_ context.Context, bucket string) (string, error) {
 			location, ok := locations[bucket]
 			if !ok {
-				return "", cmd.BucketNotFound{Bucket: bucket}
+				return "", objectlayer.BucketNotFound{Bucket: bucket}
 			}
 			return location, nil
 		},
@@ -667,11 +666,11 @@ func TestGetBucketLocation(t *testing.T) {
 func TestBucketWebsiteLikeS3(t *testing.T) {
 	objectAPI := &bucketObjectLayer{
 		fakeObjectLayer: &fakeObjectLayer{},
-		getBucketInfo: func(_ context.Context, bucket string) (cmd.BucketInfo, error) {
+		getBucketInfo: func(_ context.Context, bucket string) (objectlayer.BucketInfo, error) {
 			if bucket != "bucket" {
-				return cmd.BucketInfo{}, cmd.BucketNotFound{Bucket: bucket}
+				return objectlayer.BucketInfo{}, objectlayer.BucketNotFound{Bucket: bucket}
 			}
-			return cmd.BucketInfo{Name: bucket}, nil
+			return objectlayer.BucketInfo{Name: bucket}, nil
 		},
 	}
 
@@ -696,11 +695,11 @@ func TestBucketWebsiteLikeS3(t *testing.T) {
 func TestGetBucketCors(t *testing.T) {
 	objectAPI := &bucketObjectLayer{
 		fakeObjectLayer: &fakeObjectLayer{},
-		getBucketInfo: func(_ context.Context, bucket string) (cmd.BucketInfo, error) {
+		getBucketInfo: func(_ context.Context, bucket string) (objectlayer.BucketInfo, error) {
 			if bucket != "bucket" {
-				return cmd.BucketInfo{}, cmd.BucketNotFound{Bucket: bucket}
+				return objectlayer.BucketInfo{}, objectlayer.BucketNotFound{Bucket: bucket}
 			}
-			return cmd.BucketInfo{Name: bucket}, nil
+			return objectlayer.BucketInfo{Name: bucket}, nil
 		},
 	}
 	get := func(config api.Config, target string) response {
@@ -968,7 +967,7 @@ func TestListParameterOrderLikeS3(t *testing.T) {
 		require.Contains(t, resp.Body, "<Code>InvalidArgument</Code><Message>"+message+"</Message>", query)
 	}
 	missing := &fakeObjectLayer{listObjectParts: func(context.Context, string, string, string, int, int, objectlayer.ObjectOptions) (objectlayer.ListPartsInfo, error) {
-		return objectlayer.ListPartsInfo{}, cmd.InvalidUploadID{}
+		return objectlayer.ListPartsInfo{}, objectlayer.InvalidUploadID{}
 	}}
 	resp := serve(t, missing, http.MethodGet, "/bucket/key?uploadId=id&encoding-type=foo", nil, nil)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode, resp.Body)
@@ -1099,8 +1098,8 @@ func TestListObjectVersionsVersionIDMarker(t *testing.T) {
 
 func TestListBuckets(t *testing.T) {
 	objectAPI := &fakeObjectLayer{
-		listBuckets: func(context.Context) ([]cmd.BucketInfo, error) {
-			return []cmd.BucketInfo{{Name: "b2"}, {Name: "other"}, {Name: "b1"}, {Name: "b3"}}, nil
+		listBuckets: func(context.Context) ([]objectlayer.BucketInfo, error) {
+			return []objectlayer.BucketInfo{{Name: "b2"}, {Name: "other"}, {Name: "b1"}, {Name: "b3"}}, nil
 		},
 	}
 	list := func(query string) response {
@@ -1153,7 +1152,7 @@ func TestListBucketsWithAttribution(t *testing.T) {
 		"<Bucket><Name>plain</Name>"+date+"<Attribution></Attribution></Bucket>"+
 		"</Buckets>")
 
-	resp = serve(t, &fakeObjectLayer{err: cmd.OperationTimedOut{}}, http.MethodGet, "/?attribution", nil, nil)
+	resp = serve(t, &fakeObjectLayer{err: objectlayer.OperationTimedOut{}}, http.MethodGet, "/?attribution", nil, nil)
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, resp.Body)
 	require.Contains(t, resp.Body, "<Code>RequestTimeout</Code>")
 }
@@ -1179,7 +1178,7 @@ func TestListLicenses(t *testing.T) {
 		"<License><Type>object-mount</Type><ExpiresAt>2026-11-12T01:02:03Z</ExpiresAt></License>"+
 		"</Licenses></ListLicensesResult>")
 
-	resp = serve(t, &fakeObjectLayer{err: cmd.BucketNameInvalid{}}, http.MethodGet, "/?licenses", nil, nil)
+	resp = serve(t, &fakeObjectLayer{err: objectlayer.BucketNameInvalid{}}, http.MethodGet, "/?licenses", nil, nil)
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, resp.Body)
 	require.Contains(t, resp.Body, "<Code>InvalidBucketName</Code>")
 }
@@ -1226,7 +1225,7 @@ func TestExtensionsRefuseSigV2(t *testing.T) {
 	// The presigned ListBuckets URL itself is valid.
 	rec := httptest.NewRecorder()
 	newTestRouter(&fakeObjectLayer{
-		listBuckets: func(context.Context) ([]cmd.BucketInfo, error) { return nil, nil },
+		listBuckets: func(context.Context) ([]objectlayer.BucketInfo, error) { return nil, nil },
 	}).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, listBuckets, nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 }
@@ -1236,8 +1235,8 @@ func TestHeadBucketRegionAndPolicyStatus(t *testing.T) {
 		fakeObjectLayer: &fakeObjectLayer{
 			getBucketLocation: func(context.Context, string) (string, error) { return "", nil },
 		},
-		getBucketInfo: func(_ context.Context, bucket string) (cmd.BucketInfo, error) {
-			return cmd.BucketInfo{Name: bucket}, nil
+		getBucketInfo: func(_ context.Context, bucket string) (objectlayer.BucketInfo, error) {
+			return objectlayer.BucketInfo{Name: bucket}, nil
 		},
 	}
 
@@ -1253,7 +1252,7 @@ func TestHeadBucketRegionAndPolicyStatus(t *testing.T) {
 func TestCreateBucketVirtualHostedLocation(t *testing.T) {
 	objectAPI := &bucketObjectLayer{
 		fakeObjectLayer: &fakeObjectLayer{},
-		makeBucketWithLocation: func(context.Context, string, cmd.BucketOptions) error {
+		makeBucketWithLocation: func(context.Context, string, objectlayer.BucketOptions) error {
 			return nil
 		},
 	}
@@ -1329,8 +1328,8 @@ func TestHeadBucketRegion(t *testing.T) {
 	}{
 		{"", nil, http.StatusOK, "us-east-1"},
 		{"Poland", nil, http.StatusOK, "Poland"},
-		{"", cmd.PrefixAccessDenied{Bucket: "bucket"}, http.StatusForbidden, "us-east-1"},
-		{"", cmd.BucketNotFound{Bucket: "bucket"}, http.StatusNotFound, ""},
+		{"", objectlayer.PrefixAccessDenied{Bucket: "bucket"}, http.StatusForbidden, "us-east-1"},
+		{"", objectlayer.BucketNotFound{Bucket: "bucket"}, http.StatusNotFound, ""},
 	} {
 		objectAPI := &fakeObjectLayer{
 			getBucketLocation: func(context.Context, string) (string, error) {

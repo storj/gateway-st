@@ -15,6 +15,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/amwolff/awsig"
 	"github.com/spacemonkeygo/monkit/v3"
 	"github.com/stretchr/testify/require"
 
@@ -24,12 +25,10 @@ import (
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/gateway/miniogw"
 	"storj.io/gateway/miniogw/minioobjectlayer"
-	minio "storj.io/minio/cmd"
-	"storj.io/minio/pkg/hash"
 	"storj.io/storj/private/testplanet"
 )
 
-// checksumReader is a hash.Reader of data that computes its MD5 and CRC32, like the api
+// checksumReader is an awsig.Reader of data that computes its MD5 and CRC32, like the api
 // package's reader of a request with an X-Amz-Checksum-Crc32 header.
 type checksumReader struct {
 	*bytes.Reader
@@ -37,17 +36,14 @@ type checksumReader struct {
 }
 
 func newChecksumReader(data []byte) *objectlayer.PutObjReader {
-	return objectlayer.NewPutObjReader(checksumReader{Reader: bytes.NewReader(data), data: data})
+	return objectlayer.NewPutObjReader(checksumReader{Reader: bytes.NewReader(data), data: data}, int64(len(data)))
 }
 
-func (r checksumReader) Size() int64       { return int64(len(r.data)) }
-func (r checksumReader) ActualSize() int64 { return int64(len(r.data)) }
-
-func (r checksumReader) Checksums() (map[hash.Algorithm][]byte, error) {
+func (r checksumReader) Checksums() (map[awsig.ChecksumAlgorithm][]byte, error) {
 	sum := md5.Sum(r.data)
-	return map[hash.Algorithm][]byte{
-		hash.AlgorithmMD5:   sum[:],
-		hash.AlgorithmCRC32: binary.BigEndian.AppendUint32(nil, crc32.ChecksumIEEE(r.data)),
+	return map[awsig.ChecksumAlgorithm][]byte{
+		awsig.AlgorithmMD5:   sum[:],
+		awsig.AlgorithmCRC32: binary.BigEndian.AppendUint32(nil, crc32.ChecksumIEEE(r.data)),
 	}, nil
 }
 
@@ -91,11 +87,11 @@ func TestPutObjectChecksum(t *testing.T) {
 						ChecksumAlgorithm: objectlayer.ChecksumAlgorithmCRC32,
 					})
 					if tc.gateway && !tc.satellite {
-						require.ErrorAs(t, err, new(minio.NotImplemented))
+						require.ErrorAs(t, err, new(objectlayer.NotImplemented))
 
 						// Nothing is left behind.
 						_, err = layer.GetObjectInfo(ctx, testBucket, key, objectlayer.ObjectOptions{})
-						require.ErrorAs(t, err, new(minio.ObjectNotFound))
+						require.ErrorAs(t, err, new(objectlayer.ObjectNotFound))
 						return
 					}
 					require.NoError(t, err)
@@ -387,7 +383,7 @@ func TestCopyObjectChecksum(t *testing.T) {
 		_, err = copyWith(layer, "copy-different", objectlayer.ChecksumAlgorithmSHA256)
 		require.ErrorIs(t, err, objectlayer.ErrCopyChecksumAlgorithm)
 		_, err = layer.GetObjectInfo(ctx, testBucket, "copy-different", objectlayer.ObjectOptions{})
-		require.ErrorAs(t, err, new(minio.ObjectNotFound))
+		require.ErrorAs(t, err, new(objectlayer.ObjectNotFound))
 
 		// Copying an object onto itself takes another path.
 		srcInfo.UserDefined = map[string]string{"x-amz-meta-key": "value"}

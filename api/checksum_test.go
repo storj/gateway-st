@@ -25,7 +25,6 @@ import (
 
 	"storj.io/gateway/api/internal/fsobjects"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/cmd"
 )
 
 func crc32Base64(b []byte) string {
@@ -146,8 +145,8 @@ func TestPutObjectChecksums(t *testing.T) {
 
 func TestDeleteObjectsWithChecksum(t *testing.T) {
 	objectAPI := &fakeObjectLayer{
-		deleteObjects: func(_ context.Context, _ string, objects []cmd.ObjectToDelete, _ objectlayer.ObjectOptions) ([]cmd.DeletedObject, []cmd.DeleteObjectsError, error) {
-			return []cmd.DeletedObject{{ObjectName: objects[0].ObjectName}}, nil, nil
+		deleteObjects: func(_ context.Context, _ string, objects []objectlayer.ObjectToDelete, _ objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError, error) {
+			return []objectlayer.DeletedObject{{ObjectName: objects[0].ObjectName}}, nil, nil
 		},
 	}
 
@@ -272,7 +271,7 @@ func TestDeleteObjectsChecksumMismatch(t *testing.T) {
 			body := []byte(`<Delete><Object><Key>key</Key></Object></Delete>` + padding)
 			for _, valid := range []bool{false, true} {
 				called := false
-				layer := &fakeObjectLayer{deleteObjects: func(context.Context, string, []cmd.ObjectToDelete, objectlayer.ObjectOptions) ([]cmd.DeletedObject, []cmd.DeleteObjectsError, error) {
+				layer := &fakeObjectLayer{deleteObjects: func(context.Context, string, []objectlayer.ObjectToDelete, objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError, error) {
 					called = true
 					return nil, nil, nil
 				}}
@@ -327,7 +326,7 @@ type readingObjectLayer struct {
 	stored bool
 }
 
-func (l *readingObjectLayer) PutObject(_ context.Context, bucket, object string, data *cmd.PutObjReader, _ objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
+func (l *readingObjectLayer) PutObject(_ context.Context, bucket, object string, data *objectlayer.PutObjReader, _ objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
 	if _, err := io.Copy(io.Discard, data); err != nil {
 		return objectlayer.ObjectInfo{}, err
 	}
@@ -335,7 +334,7 @@ func (l *readingObjectLayer) PutObject(_ context.Context, bucket, object string,
 	return objectlayer.ObjectInfo{Bucket: bucket, Name: object, ETag: "etag"}, nil
 }
 
-func (l *readingObjectLayer) PutObjectPart(_ context.Context, _, _, _ string, partID int, data *cmd.PutObjReader, _ objectlayer.ObjectOptions) (objectlayer.PartInfo, error) {
+func (l *readingObjectLayer) PutObjectPart(_ context.Context, _, _, _ string, partID int, data *objectlayer.PutObjReader, _ objectlayer.ObjectOptions) (objectlayer.PartInfo, error) {
 	if _, err := io.Copy(io.Discard, data); err != nil {
 		return objectlayer.PartInfo{}, err
 	}

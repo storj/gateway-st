@@ -26,18 +26,18 @@ import (
 
 	"storj.io/gateway/api"
 	"storj.io/gateway/api/apierr"
-	"storj.io/minio/cmd"
+	"storj.io/gateway/api/objectlayer"
 )
 
 func TestParseRange(t *testing.T) {
 	t.Run("Valid", func(t *testing.T) {
 		for _, tt := range []struct {
 			rangeStr     string
-			expRangeSpec cmd.HTTPRangeSpec
+			expRangeSpec objectlayer.HTTPRangeSpec
 		}{
 			{
 				rangeStr: "bytes=3-5",
-				expRangeSpec: cmd.HTTPRangeSpec{
+				expRangeSpec: objectlayer.HTTPRangeSpec{
 					IsSuffixLength: false,
 					Start:          3,
 					End:            5,
@@ -45,7 +45,7 @@ func TestParseRange(t *testing.T) {
 			},
 			{
 				rangeStr: "bytes=3-",
-				expRangeSpec: cmd.HTTPRangeSpec{
+				expRangeSpec: objectlayer.HTTPRangeSpec{
 					IsSuffixLength: false,
 					Start:          3,
 					End:            -1,
@@ -53,7 +53,7 @@ func TestParseRange(t *testing.T) {
 			},
 			{
 				rangeStr: "bytes=-5",
-				expRangeSpec: cmd.HTTPRangeSpec{
+				expRangeSpec: objectlayer.HTTPRangeSpec{
 					IsSuffixLength: true,
 					Start:          -5,
 					End:            -1,

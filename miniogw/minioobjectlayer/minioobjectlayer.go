@@ -9,8 +9,11 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/amwolff/awsig"
+
 	"storj.io/gateway/api/objectlayer"
 	minio "storj.io/minio/cmd"
+	"storj.io/minio/pkg/hash"
 	"storj.io/minio/pkg/tags"
 )
 
@@ -26,7 +29,7 @@ type ObjectLayer interface {
 }
 
 // New returns a minio cmd.ObjectLayer that serves requests with layer. What minio's types can't
-// carry is dropped.
+// carry is dropped. The layer's errors are returned as minio's, which its handlers know.
 func New(layer ObjectLayer) minio.ObjectLayer {
 	return &adapter{layer: layer}
 }
@@ -37,7 +40,9 @@ type adapter struct {
 	layer ObjectLayer
 }
 
-func (a *adapter) Shutdown(ctx context.Context) error { return a.layer.Shutdown(ctx) }
+func (a *adapter) Shutdown(ctx context.Context) error {
+	return ToMinioError(a.layer.Shutdown(ctx))
+}
 
 func (a *adapter) StorageInfo(ctx context.Context) (minio.StorageInfo, []error) {
 	return a.layer.StorageInfo(ctx)
@@ -48,19 +53,31 @@ func (a *adapter) IsNotificationSupported() bool { return a.layer.IsNotification
 func (a *adapter) IsTaggingSupported() bool { return a.layer.IsTaggingSupported() }
 
 func (a *adapter) MakeBucketWithLocation(ctx context.Context, bucket string, opts minio.BucketOptions) error {
-	return a.layer.MakeBucketWithLocation(ctx, bucket, opts)
+	return ToMinioError(a.layer.MakeBucketWithLocation(ctx, bucket, objectlayer.BucketOptions{
+		Location:    opts.Location,
+		LockEnabled: opts.LockEnabled,
+	}))
 }
 
 func (a *adapter) GetBucketInfo(ctx context.Context, bucket string) (minio.BucketInfo, error) {
-	return a.layer.GetBucketInfo(ctx, bucket)
+	info, err := a.layer.GetBucketInfo(ctx, bucket)
+	return minio.BucketInfo(info), ToMinioError(err)
 }
 
 func (a *adapter) ListBuckets(ctx context.Context) ([]minio.BucketInfo, error) {
-	return a.layer.ListBuckets(ctx)
+	infos, err := a.layer.ListBuckets(ctx)
+	var minioInfos []minio.BucketInfo
+	if infos != nil {
+		minioInfos = make([]minio.BucketInfo, len(infos))
+	}
+	for i, info := range infos {
+		minioInfos[i] = minio.BucketInfo(info)
+	}
+	return minioInfos, ToMinioError(err)
 }
 
 func (a *adapter) DeleteBucket(ctx context.Context, bucket string, forceDelete bool) error {
-	return a.layer.DeleteBucket(ctx, bucket, forceDelete)
+	return ToMinioError(a.layer.DeleteBucket(ctx, bucket, forceDelete))
 }
 
 func (a *adapter) ListObjects(ctx context.Context, bucket, prefix, marker, delimiter string, maxKeys int) (minio.ListObjectsInfo, error) {
@@ -70,7 +87,7 @@ func (a *adapter) ListObjects(ctx context.Context, bucket, prefix, marker, delim
 		NextMarker:  info.NextMarker,
 		Objects:     toMinioObjectInfos(info.Objects),
 		Prefixes:    info.Prefixes,
-	}, err
+	}, ToMinioError(err)
 }
 
 func (a *adapter) ListObjectsV2(ctx context.Context, bucket, prefix, continuationToken, delimiter string, maxKeys int, fetchOwner bool, startAfter string) (minio.ListObjectsV2Info, error) {
@@ -81,7 +98,7 @@ func (a *adapter) ListObjectsV2(ctx context.Context, bucket, prefix, continuatio
 		NextContinuationToken: info.NextContinuationToken,
 		Objects:               toMinioObjectInfos(info.Objects),
 		Prefixes:              info.Prefixes,
-	}, err
+	}, ToMinioError(err)
 }
 
 func (a *adapter) ListObjectVersions(ctx context.Context, bucket, prefix, marker, versionMarker, delimiter string, maxKeys int) (minio.ListObjectVersionsInfo, error) {
@@ -92,45 +109,53 @@ func (a *adapter) ListObjectVersions(ctx context.Context, bucket, prefix, marker
 		NextVersionIDMarker: info.NextVersionIDMarker,
 		Objects:             toMinioObjectInfos(info.Objects),
 		Prefixes:            info.Prefixes,
-	}, err
+	}, ToMinioError(err)
 }
 
 func (a *adapter) SetBucketVersioning(ctx context.Context, bucket string, v *objectlayer.Versioning) error {
-	return a.layer.SetBucketVersioning(ctx, bucket, v)
+	return ToMinioError(a.layer.SetBucketVersioning(ctx, bucket, v))
 }
 
 func (a *adapter) GetBucketVersioning(ctx context.Context, bucket string) (*objectlayer.Versioning, error) {
-	return a.layer.GetBucketVersioning(ctx, bucket)
+	v, err := a.layer.GetBucketVersioning(ctx, bucket)
+	return v, ToMinioError(err)
 }
 
 func (a *adapter) GetBucketTagging(ctx context.Context, bucket string) (*tags.Tags, error) {
-	return a.layer.GetBucketTagging(ctx, bucket)
+	t, err := a.layer.GetBucketTagging(ctx, bucket)
+	return t, ToMinioError(err)
 }
 
 func (a *adapter) SetBucketTagging(ctx context.Context, bucket string, t *tags.Tags) error {
-	return a.layer.SetBucketTagging(ctx, bucket, t)
+	return ToMinioError(a.layer.SetBucketTagging(ctx, bucket, t))
 }
 
 func (a *adapter) GetObjectLockConfig(ctx context.Context, bucket string) (*objectlayer.ObjectLockConfig, error) {
-	return a.layer.GetObjectLockConfig(ctx, bucket)
+	config, err := a.layer.GetObjectLockConfig(ctx, bucket)
+	return config, ToMinioError(err)
 }
 
 func (a *adapter) SetObjectLockConfig(ctx context.Context, bucket string, config *objectlayer.ObjectLockConfig) error {
-	return a.layer.SetObjectLockConfig(ctx, bucket, config)
+	return ToMinioError(a.layer.SetObjectLockConfig(ctx, bucket, config))
 }
 
 func (a *adapter) GetBucketNotificationConfig(ctx context.Context, bucket string) (*objectlayer.EventConfig, error) {
-	return a.layer.GetBucketNotificationConfig(ctx, bucket)
+	config, err := a.layer.GetBucketNotificationConfig(ctx, bucket)
+	return config, ToMinioError(err)
 }
 
 func (a *adapter) SetBucketNotificationConfig(ctx context.Context, bucket string, config *objectlayer.EventConfig) error {
-	return a.layer.SetBucketNotificationConfig(ctx, bucket, config)
+	return ToMinioError(a.layer.SetBucketNotificationConfig(ctx, bucket, config))
 }
 
 func (a *adapter) GetObjectNInfo(ctx context.Context, bucket, object string, rs *minio.HTTPRangeSpec, h http.Header, lockType minio.LockType, opts minio.ObjectOptions) (*minio.GetObjectReader, error) {
-	reader, err := a.layer.GetObjectNInfo(ctx, bucket, object, rs, h, lockType, fromMinioObjectOptions(opts))
+	var rangeSpec *objectlayer.HTTPRangeSpec
+	if rs != nil {
+		rangeSpec = &objectlayer.HTTPRangeSpec{IsSuffixLength: rs.IsSuffixLength, Start: rs.Start, End: rs.End}
+	}
+	reader, err := a.layer.GetObjectNInfo(ctx, bucket, object, rangeSpec, h, objectlayer.LockType(lockType), fromMinioObjectOptions(opts))
 	if err != nil {
-		return nil, err
+		return nil, ToMinioError(err)
 	}
 	// The layer has already checked the preconditions.
 	return minio.NewGetObjectReaderFromReader(reader, toMinioObjectInfo(reader.ObjInfo), minio.ObjectOptions{}, func() { _ = reader.Close() })
@@ -138,56 +163,88 @@ func (a *adapter) GetObjectNInfo(ctx context.Context, bucket, object string, rs 
 
 func (a *adapter) GetObjectInfo(ctx context.Context, bucket, object string, opts minio.ObjectOptions) (minio.ObjectInfo, error) {
 	info, err := a.layer.GetObjectInfo(ctx, bucket, object, fromMinioObjectOptions(opts))
-	return toMinioObjectInfo(info), err
+	return toMinioObjectInfo(info), ToMinioError(err)
 }
 
 func (a *adapter) PutObject(ctx context.Context, bucket, object string, data *minio.PutObjReader, opts minio.ObjectOptions) (minio.ObjectInfo, error) {
-	info, err := a.layer.PutObject(ctx, bucket, object, data, fromMinioObjectOptions(opts))
-	return toMinioObjectInfo(info), err
+	info, err := a.layer.PutObject(ctx, bucket, object, fromMinioPutObjReader(data), fromMinioObjectOptions(opts))
+	return toMinioObjectInfo(info), ToMinioError(err)
 }
 
 func (a *adapter) CopyObject(ctx context.Context, srcBucket, srcObject, dstBucket, dstObject string, srcInfo minio.ObjectInfo, srcOpts, dstOpts minio.ObjectOptions) (minio.ObjectInfo, error) {
 	info, err := a.layer.CopyObject(ctx, srcBucket, srcObject, dstBucket, dstObject, fromMinioObjectInfo(srcInfo), fromMinioObjectOptions(srcOpts), fromMinioObjectOptions(dstOpts))
-	return toMinioObjectInfo(info), err
+	return toMinioObjectInfo(info), ToMinioError(err)
 }
 
 func (a *adapter) DeleteObject(ctx context.Context, bucket, object string, opts minio.ObjectOptions) (minio.ObjectInfo, error) {
 	info, err := a.layer.DeleteObject(ctx, bucket, object, fromMinioObjectOptions(opts))
-	return toMinioObjectInfo(info), err
+	return toMinioObjectInfo(info), ToMinioError(err)
 }
 
 func (a *adapter) DeleteObjects(ctx context.Context, bucket string, objects []minio.ObjectToDelete, opts minio.ObjectOptions) ([]minio.DeletedObject, []minio.DeleteObjectsError, error) {
-	return a.layer.DeleteObjects(ctx, bucket, objects, fromMinioObjectOptions(opts))
+	var toDelete []objectlayer.ObjectToDelete
+	if objects != nil {
+		toDelete = make([]objectlayer.ObjectToDelete, len(objects))
+	}
+	for i, object := range objects {
+		toDelete[i] = objectlayer.ObjectToDelete{ObjectName: object.ObjectName, VersionID: object.VersionID}
+	}
+
+	deleted, errs, err := a.layer.DeleteObjects(ctx, bucket, toDelete, fromMinioObjectOptions(opts))
+
+	var minioDeleted []minio.DeletedObject
+	if deleted != nil {
+		minioDeleted = make([]minio.DeletedObject, len(deleted))
+	}
+	for i, object := range deleted {
+		minioDeleted[i] = minio.DeletedObject{
+			DeleteMarker:          object.DeleteMarker,
+			DeleteMarkerVersionID: object.DeleteMarkerVersionID,
+			ObjectName:            object.ObjectName,
+			VersionID:             object.VersionID,
+		}
+	}
+	var minioErrs []minio.DeleteObjectsError
+	if errs != nil {
+		minioErrs = make([]minio.DeleteObjectsError, len(errs))
+	}
+	for i, e := range errs {
+		minioErrs[i] = minio.DeleteObjectsError{ObjectName: e.ObjectName, VersionID: e.VersionID, Error: ToMinioError(e.Error)}
+	}
+	return minioDeleted, minioErrs, ToMinioError(err)
 }
 
 func (a *adapter) SetObjectRetention(ctx context.Context, bucket, object, versionID string, opts minio.ObjectOptions) error {
-	return a.layer.SetObjectRetention(ctx, bucket, object, versionID, fromMinioObjectOptions(opts))
+	return ToMinioError(a.layer.SetObjectRetention(ctx, bucket, object, versionID, fromMinioObjectOptions(opts)))
 }
 
 func (a *adapter) GetObjectRetention(ctx context.Context, bucket, object, versionID string) (*objectlayer.ObjectRetention, error) {
-	return a.layer.GetObjectRetention(ctx, bucket, object, versionID)
+	retention, err := a.layer.GetObjectRetention(ctx, bucket, object, versionID)
+	return retention, ToMinioError(err)
 }
 
 func (a *adapter) SetObjectLegalHold(ctx context.Context, bucket, object, versionID string, legalHold *objectlayer.ObjectLegalHold) error {
-	return a.layer.SetObjectLegalHold(ctx, bucket, object, versionID, legalHold)
+	return ToMinioError(a.layer.SetObjectLegalHold(ctx, bucket, object, versionID, legalHold))
 }
 
 func (a *adapter) GetObjectLegalHold(ctx context.Context, bucket, object, versionID string) (*objectlayer.ObjectLegalHold, error) {
-	return a.layer.GetObjectLegalHold(ctx, bucket, object, versionID)
+	hold, err := a.layer.GetObjectLegalHold(ctx, bucket, object, versionID)
+	return hold, ToMinioError(err)
 }
 
 func (a *adapter) PutObjectTags(ctx context.Context, bucket, object, t string, opts minio.ObjectOptions) (minio.ObjectInfo, error) {
 	info, err := a.layer.PutObjectTags(ctx, bucket, object, t, fromMinioObjectOptions(opts))
-	return toMinioObjectInfo(info), err
+	return toMinioObjectInfo(info), ToMinioError(err)
 }
 
 func (a *adapter) GetObjectTags(ctx context.Context, bucket, object string, opts minio.ObjectOptions) (*tags.Tags, error) {
-	return a.layer.GetObjectTags(ctx, bucket, object, fromMinioObjectOptions(opts))
+	t, err := a.layer.GetObjectTags(ctx, bucket, object, fromMinioObjectOptions(opts))
+	return t, ToMinioError(err)
 }
 
 func (a *adapter) DeleteObjectTags(ctx context.Context, bucket, object string, opts minio.ObjectOptions) (minio.ObjectInfo, error) {
 	info, err := a.layer.DeleteObjectTags(ctx, bucket, object, fromMinioObjectOptions(opts))
-	return toMinioObjectInfo(info), err
+	return toMinioObjectInfo(info), ToMinioError(err)
 }
 
 func (a *adapter) ListMultipartUploads(ctx context.Context, bucket, prefix, keyMarker, uploadIDMarker, delimiter string, maxUploads int) (minio.ListMultipartsInfo, error) {
@@ -216,22 +273,22 @@ func (a *adapter) ListMultipartUploads(ctx context.Context, bucket, prefix, keyM
 		Prefix:             info.Prefix,
 		Delimiter:          info.Delimiter,
 		CommonPrefixes:     info.CommonPrefixes,
-	}, err
+	}, ToMinioError(err)
 }
 
 func (a *adapter) NewMultipartUpload(ctx context.Context, bucket, object string, opts minio.ObjectOptions) (string, error) {
 	result, err := a.layer.NewMultipartUpload(ctx, bucket, object, fromMinioObjectOptions(opts))
-	return result.UploadID, err
+	return result.UploadID, ToMinioError(err)
 }
 
 func (a *adapter) CopyObjectPart(ctx context.Context, srcBucket, srcObject, dstBucket, dstObject, uploadID string, partID int, startOffset, length int64, srcInfo minio.ObjectInfo, srcOpts, dstOpts minio.ObjectOptions) (minio.PartInfo, error) {
 	info, err := a.layer.CopyObjectPart(ctx, srcBucket, srcObject, dstBucket, dstObject, uploadID, partID, startOffset, length, fromMinioObjectInfo(srcInfo), fromMinioObjectOptions(srcOpts), fromMinioObjectOptions(dstOpts))
-	return toMinioPartInfo(info), err
+	return toMinioPartInfo(info), ToMinioError(err)
 }
 
 func (a *adapter) PutObjectPart(ctx context.Context, bucket, object, uploadID string, partID int, data *minio.PutObjReader, opts minio.ObjectOptions) (minio.PartInfo, error) {
-	info, err := a.layer.PutObjectPart(ctx, bucket, object, uploadID, partID, data, fromMinioObjectOptions(opts))
-	return toMinioPartInfo(info), err
+	info, err := a.layer.PutObjectPart(ctx, bucket, object, uploadID, partID, fromMinioPutObjReader(data), fromMinioObjectOptions(opts))
+	return toMinioPartInfo(info), ToMinioError(err)
 }
 
 func (a *adapter) ListObjectParts(ctx context.Context, bucket, object, uploadID string, partNumberMarker, maxParts int, opts minio.ObjectOptions) (minio.ListPartsInfo, error) {
@@ -254,11 +311,11 @@ func (a *adapter) ListObjectParts(ctx context.Context, bucket, object, uploadID 
 		IsTruncated:          info.IsTruncated,
 		Parts:                parts,
 		UserDefined:          info.UserDefined,
-	}, err
+	}, ToMinioError(err)
 }
 
 func (a *adapter) AbortMultipartUpload(ctx context.Context, bucket, object, uploadID string, opts minio.ObjectOptions) error {
-	return a.layer.AbortMultipartUpload(ctx, bucket, object, uploadID, fromMinioObjectOptions(opts))
+	return ToMinioError(a.layer.AbortMultipartUpload(ctx, bucket, object, uploadID, fromMinioObjectOptions(opts)))
 }
 
 func (a *adapter) CompleteMultipartUpload(ctx context.Context, bucket, object, uploadID string, parts []minio.CompletePart, opts minio.ObjectOptions) (minio.ObjectInfo, error) {
@@ -270,7 +327,7 @@ func (a *adapter) CompleteMultipartUpload(ctx context.Context, bucket, object, u
 		completeParts[i] = objectlayer.CompletePart{PartNumber: part.PartNumber, ETag: part.ETag}
 	}
 	info, err := a.layer.CompleteMultipartUpload(ctx, bucket, object, uploadID, completeParts, fromMinioObjectOptions(opts))
-	return toMinioObjectInfo(info), err
+	return toMinioObjectInfo(info), ToMinioError(err)
 }
 
 func toMinioObjectInfo(info objectlayer.ObjectInfo) minio.ObjectInfo {
@@ -366,4 +423,89 @@ func toMinioPartInfo(info objectlayer.PartInfo) minio.PartInfo {
 		Size:         info.Size,
 		ActualSize:   info.ActualSize,
 	}
+}
+
+// fromMinioPutObjReader returns data as an objectlayer.PutObjReader, or nil for nil data.
+func fromMinioPutObjReader(data *minio.PutObjReader) *objectlayer.PutObjReader {
+	if data == nil {
+		return nil
+	}
+	return objectlayer.NewPutObjReader(hashReader{data.Reader}, data.Size())
+}
+
+// hashReader is a minio hash.Reader as an awsig.Reader.
+type hashReader struct {
+	hash.Reader
+}
+
+// Checksums implements awsig.Reader.
+func (r hashReader) Checksums() (map[awsig.ChecksumAlgorithm][]byte, error) {
+	checksums, err := r.Reader.Checksums()
+	if err != nil {
+		return nil, err
+	}
+	awsigChecksums := make(map[awsig.ChecksumAlgorithm][]byte, len(checksums))
+	for algorithm, sum := range checksums {
+		if awsigAlgorithm, ok := hash.AlgorithmToAwsig(algorithm); ok {
+			awsigChecksums[awsigAlgorithm] = sum
+		}
+	}
+	return awsigChecksums, nil
+}
+
+// ToMinioError returns the object layer's error as minio's, whose handlers match errors by their
+// type. Other errors are returned as they are. Handlers that call an objectlayer.ObjectLayer
+// directly, rather than through New, need it to answer the layer's errors.
+func ToMinioError(err error) error {
+	switch e := err.(type) { //nolint:errorlint // minio's handlers match the layer's errors by type, which the layer returns unwrapped.
+	case nil:
+		return nil
+	case objectlayer.BucketNameInvalid:
+		return minio.BucketNameInvalid(e)
+	case objectlayer.BucketNotFound:
+		return minio.BucketNotFound(e)
+	case objectlayer.BucketAlreadyExists:
+		return minio.BucketAlreadyExists(e)
+	case objectlayer.BucketNotEmpty:
+		return minio.BucketNotEmpty(e)
+	case objectlayer.BucketTaggingNotFound:
+		return minio.BucketTaggingNotFound(e)
+	case objectlayer.BucketObjectLockConfigNotFound:
+		return minio.BucketObjectLockConfigNotFound(e)
+	case objectlayer.ObjectNameInvalid:
+		return minio.ObjectNameInvalid(e)
+	case objectlayer.ObjectNameTooLong:
+		return minio.ObjectNameTooLong(e)
+	case objectlayer.ObjectNotFound:
+		return minio.ObjectNotFound(e)
+	case objectlayer.VersionNotFound:
+		return minio.VersionNotFound(e)
+	case objectlayer.ObjectTooSmall:
+		return minio.ObjectTooSmall(e)
+	case objectlayer.ObjectTooLarge:
+		return minio.ObjectTooLarge(e)
+	case objectlayer.InvalidArgument:
+		return minio.InvalidArgument(e)
+	case objectlayer.IncompleteBody:
+		return minio.IncompleteBody(e)
+	case objectlayer.MethodNotAllowed:
+		return minio.MethodNotAllowed(e)
+	case objectlayer.PrefixAccessDenied:
+		return minio.PrefixAccessDenied(e)
+	case objectlayer.InvalidUploadID:
+		return minio.InvalidUploadID(e)
+	case objectlayer.InvalidPart:
+		return minio.InvalidPart(e)
+	case objectlayer.PartTooSmall:
+		return minio.PartTooSmall(e)
+	case objectlayer.InvalidRange:
+		return minio.InvalidRange(e)
+	case objectlayer.NotImplemented:
+		return minio.NotImplemented(e)
+	case objectlayer.OperationTimedOut:
+		return minio.OperationTimedOut{}
+	case objectlayer.PreConditionFailed:
+		return minio.PreConditionFailed{}
+	}
+	return err
 }

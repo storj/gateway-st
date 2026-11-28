@@ -20,7 +20,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/cmd"
 	"storj.io/minio/pkg/bucket/object/lock"
 	"storj.io/minio/pkg/bucket/versioning"
 	"storj.io/minio/pkg/event"
@@ -31,11 +30,11 @@ import (
 // methods called by the handlers that parse XML request bodies.
 type bodyObjectLayer struct{ *fakeObjectLayer }
 
-func (f bodyObjectLayer) GetBucketInfo(context.Context, string) (cmd.BucketInfo, error) {
-	return cmd.BucketInfo{}, f.record("GetBucketInfo")
+func (f bodyObjectLayer) GetBucketInfo(context.Context, string) (objectlayer.BucketInfo, error) {
+	return objectlayer.BucketInfo{}, f.record("GetBucketInfo")
 }
 
-func (f bodyObjectLayer) MakeBucketWithLocation(context.Context, string, cmd.BucketOptions) error {
+func (f bodyObjectLayer) MakeBucketWithLocation(context.Context, string, objectlayer.BucketOptions) error {
 	return f.record("MakeBucketWithLocation")
 }
 
@@ -75,8 +74,8 @@ func newBodyObjectLayer() bodyObjectLayer {
 		completeMultipartUpload: func(context.Context, string, string, string, []objectlayer.CompletePart, objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
 			return objectlayer.ObjectInfo{}, nil
 		},
-		deleteObjects: func(context.Context, string, []cmd.ObjectToDelete, objectlayer.ObjectOptions) ([]cmd.DeletedObject, []cmd.DeleteObjectsError, error) {
-			return []cmd.DeletedObject{{}}, nil, nil
+		deleteObjects: func(context.Context, string, []objectlayer.ObjectToDelete, objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError, error) {
+			return []objectlayer.DeletedObject{{}}, nil, nil
 		},
 	}}
 }

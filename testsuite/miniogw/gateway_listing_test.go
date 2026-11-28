@@ -1298,7 +1298,8 @@ func testListObjectsLimits(t *testing.T, listObjects listObjectsFunc, testListEx
 
 		if testListExhaustiveOptimization {
 			_, _, _, _, _, err = listObjects(ctx, l, testBucketInfo.Name, "p/a", "p/b/d", "/d", 1)
-			require.ErrorIs(t, err, miniogw.ErrTooManyItemsToList, "MaxKeysExhaustiveLimit")
+			// The listing goes through minioobjectlayer, which returns minio's NotImplemented.
+			require.ErrorIs(t, err, minio.NotImplemented(miniogw.ErrTooManyItemsToList), "MaxKeysExhaustiveLimit")
 		}
 
 		require.NoError(t, l.Shutdown(ctx))

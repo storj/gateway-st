@@ -46,7 +46,6 @@ import (
 	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
-	"storj.io/minio/pkg/hash"
 	"storj.io/minio/pkg/tags"
 )
 
@@ -370,7 +369,7 @@ func (api *API) UploadPartHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	putObjReader := objectlayer.NewPutObjReader(hash.NewAwsigReader(body, size, size))
+	putObjReader := objectlayer.NewPutObjReader(body, size)
 	var opts objectlayer.ObjectOptions
 	opts.ChecksumAlgorithm, err = requestedObjectChecksumAlgorithm(r.Header)
 	if err != nil {
@@ -602,7 +601,7 @@ func (api *API) PutObjectHandler(w http.ResponseWriter, r *http.Request) {
 		metadata[xhttp.AmzObjectTagging] = objTags
 	}
 
-	putReader := objectlayer.NewPutObjReader(hash.NewAwsigReader(body, size, size))
+	putReader := objectlayer.NewPutObjReader(body, size)
 
 	opts := objectlayer.ObjectOptions{
 		IfNoneMatch: r.Header.Values(xhttp.IfNoneMatch),

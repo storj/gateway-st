@@ -35,7 +35,6 @@ import (
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/gateway/miniogw"
-	"storj.io/minio/cmd"
 )
 
 const (
@@ -60,16 +59,16 @@ type fakeObjectLayer struct {
 	mu    sync.Mutex
 	calls []string
 
-	listBuckets             func(ctx context.Context) ([]cmd.BucketInfo, error)
+	listBuckets             func(ctx context.Context) ([]objectlayer.BucketInfo, error)
 	listBucketsWithAttr     func(ctx context.Context) ([]objectlayer.BucketWithAttributionInfo, error)
 	listLicenses            func(ctx context.Context, bucket, licenseType string) ([]objectlayer.License, error)
 	getBucketLocation       func(ctx context.Context, bucket string) (string, error)
 	getObjectInfo           func(ctx context.Context, bucket, object string, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error)
-	getObjectNInfo          func(ctx context.Context, bucket, object string, rs *cmd.HTTPRangeSpec, h http.Header, lockType cmd.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error)
+	getObjectNInfo          func(ctx context.Context, bucket, object string, rs *objectlayer.HTTPRangeSpec, h http.Header, lockType objectlayer.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error)
 	copyObject              func(ctx context.Context, srcBucket, srcObject, dstBucket, dstObject string, srcInfo objectlayer.ObjectInfo, srcOpts, dstOpts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error)
 	deleteObject            func(ctx context.Context, bucket, object string, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error)
 	deleteObjectTags        func(ctx context.Context, bucket, object string, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error)
-	deleteObjects           func(ctx context.Context, bucket string, objects []cmd.ObjectToDelete, opts objectlayer.ObjectOptions) ([]cmd.DeletedObject, []cmd.DeleteObjectsError, error)
+	deleteObjects           func(ctx context.Context, bucket string, objects []objectlayer.ObjectToDelete, opts objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError, error)
 	copyObjectPart          func(ctx context.Context, srcBucket, srcObject, dstBucket, dstObject, uploadID string, partID int, startOffset, length int64, srcInfo objectlayer.ObjectInfo, srcOpts, dstOpts objectlayer.ObjectOptions) (objectlayer.PartInfo, error)
 	newMultipartUpload      func(ctx context.Context, bucket, object string, opts objectlayer.ObjectOptions) (objectlayer.NewMultipartUploadResult, error)
 	completeMultipartUpload func(ctx context.Context, bucket, object, uploadID string, parts []objectlayer.CompletePart, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error)
@@ -97,7 +96,7 @@ func storageErrors(err error) map[string]error {
 	return map[string]error{"bare": err, "wrapped": errs.Wrap(err)}
 }
 
-func (f *fakeObjectLayer) ListBuckets(ctx context.Context) ([]cmd.BucketInfo, error) {
+func (f *fakeObjectLayer) ListBuckets(ctx context.Context) ([]objectlayer.BucketInfo, error) {
 	if err := f.record("ListBuckets"); err != nil {
 		return nil, err
 	}
@@ -132,7 +131,7 @@ func (f *fakeObjectLayer) GetObjectInfo(ctx context.Context, bucket, object stri
 	return f.getObjectInfo(ctx, bucket, object, opts)
 }
 
-func (f *fakeObjectLayer) GetObjectNInfo(ctx context.Context, bucket, object string, rs *cmd.HTTPRangeSpec, h http.Header, lockType cmd.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
+func (f *fakeObjectLayer) GetObjectNInfo(ctx context.Context, bucket, object string, rs *objectlayer.HTTPRangeSpec, h http.Header, lockType objectlayer.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
 	if err := f.record("GetObjectNInfo"); err != nil {
 		return nil, err
 	}
@@ -160,7 +159,7 @@ func (f *fakeObjectLayer) DeleteObjectTags(ctx context.Context, bucket, object s
 	return f.deleteObjectTags(ctx, bucket, object, opts)
 }
 
-func (f *fakeObjectLayer) DeleteObjects(ctx context.Context, bucket string, objects []cmd.ObjectToDelete, opts objectlayer.ObjectOptions) ([]cmd.DeletedObject, []cmd.DeleteObjectsError, error) {
+func (f *fakeObjectLayer) DeleteObjects(ctx context.Context, bucket string, objects []objectlayer.ObjectToDelete, opts objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError, error) {
 	if err := f.record("DeleteObjects"); err != nil {
 		return nil, nil, err
 	}
@@ -411,8 +410,8 @@ func TestSignV4QueryOrder(t *testing.T) {
 
 func TestRequestID(t *testing.T) {
 	objectAPI := &fakeObjectLayer{
-		listBuckets: func(context.Context) ([]cmd.BucketInfo, error) {
-			return []cmd.BucketInfo{{Name: "bucket"}}, nil
+		listBuckets: func(context.Context) ([]objectlayer.BucketInfo, error) {
+			return []objectlayer.BucketInfo{{Name: "bucket"}}, nil
 		},
 	}
 
@@ -492,8 +491,8 @@ func TestMalformedAuthorizationHeader(t *testing.T) {
 
 func TestDeleteObjectsErrors(t *testing.T) {
 	objectAPI := &fakeObjectLayer{
-		deleteObjects: func(_ context.Context, _ string, objects []cmd.ObjectToDelete, _ objectlayer.ObjectOptions) ([]cmd.DeletedObject, []cmd.DeleteObjectsError, error) {
-			return nil, []cmd.DeleteObjectsError{{ObjectName: objects[0].ObjectName, Error: apierr.CodeAccessDenied}}, nil
+		deleteObjects: func(_ context.Context, _ string, objects []objectlayer.ObjectToDelete, _ objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError, error) {
+			return nil, []objectlayer.DeleteObjectsError{{ObjectName: objects[0].ObjectName, Error: apierr.CodeAccessDenied}}, nil
 		},
 	}
 
@@ -517,13 +516,13 @@ func singleObjectLayer(objInfo objectlayer.ObjectInfo, data string) *fakeObjectL
 	}
 	return &fakeObjectLayer{
 		getObjectInfo: getObjectInfo,
-		getObjectNInfo: func(ctx context.Context, bucket, object string, rs *cmd.HTTPRangeSpec, _ http.Header, _ cmd.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
+		getObjectNInfo: func(ctx context.Context, bucket, object string, rs *objectlayer.HTTPRangeSpec, _ http.Header, _ objectlayer.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
 			objInfo, err := getObjectInfo(ctx, bucket, object, opts)
 			if err != nil {
 				return nil, err
 			}
-			start, length, err := rs.GetOffsetLength(objInfo.Size)
-			if err != nil {
+			start, length, ok := rs.OffsetLength(objInfo.Size)
+			if !ok {
 				return nil, apierr.CodeInvalidRange
 			}
 			return objectlayer.NewGetObjectReader(strings.NewReader(data[start:start+length]), objInfo, opts, func() {})
@@ -866,7 +865,7 @@ func TestGetObjectUnsatisfiableRange(t *testing.T) {
 	objInfo := objectlayer.ObjectInfo{Bucket: "bucket", Name: "key", Size: 10}
 	// The object layer ignores the range, so the handler has to reject it.
 	objectAPI := &fakeObjectLayer{
-		getObjectNInfo: func(_ context.Context, _, _ string, _ *cmd.HTTPRangeSpec, _ http.Header, _ cmd.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
+		getObjectNInfo: func(_ context.Context, _, _ string, _ *objectlayer.HTTPRangeSpec, _ http.Header, _ objectlayer.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
 			return objectlayer.NewGetObjectReader(strings.NewReader("0123456789"), objInfo, opts, func() {})
 		},
 	}
@@ -883,7 +882,7 @@ func TestGetObjectIfRangeRetryOfReplacedObject(t *testing.T) {
 	// downloads, so the range becomes satisfiable.
 	var downloads int
 	objectAPI := &fakeObjectLayer{
-		getObjectNInfo: func(_ context.Context, _, _ string, rs *cmd.HTTPRangeSpec, _ http.Header, _ cmd.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
+		getObjectNInfo: func(_ context.Context, _, _ string, rs *objectlayer.HTTPRangeSpec, _ http.Header, _ objectlayer.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
 			downloads++
 			if downloads == 1 {
 				return nil, apierr.CodeInvalidRange
@@ -928,7 +927,7 @@ func TestGetObjectFirstReadFailure(t *testing.T) {
 		UserDefined:     map[string]string{"X-Amz-Meta-A": "1"},
 	}
 	objectAPI := &fakeObjectLayer{
-		getObjectNInfo: func(_ context.Context, _, _ string, _ *cmd.HTTPRangeSpec, _ http.Header, _ cmd.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
+		getObjectNInfo: func(_ context.Context, _, _ string, _ *objectlayer.HTTPRangeSpec, _ http.Header, _ objectlayer.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
 			return objectlayer.NewGetObjectReader(iotest.ErrReader(errors.New("read failed")), objInfo, opts, func() {})
 		},
 	}
@@ -1132,8 +1131,8 @@ func TestDeleteObject(t *testing.T) {
 
 func TestDeleteObjectMissingStorageObject(t *testing.T) {
 	for _, storageErr := range []error{
-		cmd.ObjectNotFound{Bucket: "bucket", Object: "missing"},
-		cmd.VersionNotFound{Bucket: "bucket", Object: "missing", VersionID: "00000000000000000000000000000001"},
+		objectlayer.ObjectNotFound{Bucket: "bucket", Object: "missing"},
+		objectlayer.VersionNotFound{Bucket: "bucket", Object: "missing", VersionID: "00000000000000000000000000000001"},
 	} {
 		for _, wrapped := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%T/wrapped=%t", storageErr, wrapped), func(t *testing.T) {
@@ -1883,7 +1882,7 @@ func TestServeHTTP(t *testing.T) {
 		require.Empty(t, objectAPI.Calls())
 	})
 
-	for name, storageErr := range storageErrors(cmd.ObjectNotFound{Bucket: "bucket", Object: "missing"}) {
+	for name, storageErr := range storageErrors(objectlayer.ObjectNotFound{Bucket: "bucket", Object: "missing"}) {
 		t.Run("storage error/"+name, func(t *testing.T) {
 			objectAPI := &fakeObjectLayer{err: storageErr}
 			resp := serveHTTP(t, objectAPI, http.MethodDelete, "/bucket/missing", nil, nil)
@@ -2205,13 +2204,13 @@ func TestVersionIDValidation(t *testing.T) {
 }
 
 func TestDeleteObjectsVersionIDs(t *testing.T) {
-	var got []cmd.ObjectToDelete
+	var got []objectlayer.ObjectToDelete
 	objectAPI := &fakeObjectLayer{
-		deleteObjects: func(_ context.Context, _ string, objects []cmd.ObjectToDelete, _ objectlayer.ObjectOptions) ([]cmd.DeletedObject, []cmd.DeleteObjectsError, error) {
+		deleteObjects: func(_ context.Context, _ string, objects []objectlayer.ObjectToDelete, _ objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError, error) {
 			got = objects
-			deleted := make([]cmd.DeletedObject, 0, len(objects))
+			deleted := make([]objectlayer.DeletedObject, 0, len(objects))
 			for _, object := range objects {
-				deleted = append(deleted, cmd.DeletedObject{ObjectName: object.ObjectName, VersionID: object.VersionID})
+				deleted = append(deleted, objectlayer.DeletedObject{ObjectName: object.ObjectName, VersionID: object.VersionID})
 			}
 			return deleted, nil, nil
 		},
@@ -2233,7 +2232,7 @@ func TestDeleteObjectsVersionIDs(t *testing.T) {
 	resp := serve(t, objectAPI, http.MethodPost, "/bucket?delete", header, body)
 	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
 	// An empty VersionId isn't a missing one, so it doesn't delete the latest version.
-	require.Equal(t, []cmd.ObjectToDelete{
+	require.Equal(t, []objectlayer.ObjectToDelete{
 		{ObjectName: "latest"},
 		{ObjectName: "valid", VersionID: "00000000000000000000000000000001"},
 		{ObjectName: "both"},
@@ -2252,7 +2251,7 @@ func TestDeleteObjectsVersionIDs(t *testing.T) {
 
 func TestDeleteObjectsOnlyFiltered(t *testing.T) {
 	objectAPI := &fakeObjectLayer{
-		deleteObjects: func(_ context.Context, _ string, objects []cmd.ObjectToDelete, _ objectlayer.ObjectOptions) ([]cmd.DeletedObject, []cmd.DeleteObjectsError, error) {
+		deleteObjects: func(_ context.Context, _ string, objects []objectlayer.ObjectToDelete, _ objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError, error) {
 			if len(objects) == 0 {
 				return nil, nil, errs.New("empty delete list")
 			}
@@ -2278,13 +2277,13 @@ func TestDeleteObjectsOnlyFiltered(t *testing.T) {
 // object layers do.
 func newDeleteObjectsLayer() *fakeObjectLayer {
 	return &fakeObjectLayer{
-		deleteObjects: func(_ context.Context, _ string, objects []cmd.ObjectToDelete, _ objectlayer.ObjectOptions) ([]cmd.DeletedObject, []cmd.DeleteObjectsError, error) {
-			deleted := make([]cmd.DeletedObject, 0, len(objects))
+		deleteObjects: func(_ context.Context, _ string, objects []objectlayer.ObjectToDelete, _ objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError, error) {
+			deleted := make([]objectlayer.DeletedObject, 0, len(objects))
 			for _, object := range objects {
 				if object.VersionID == "" {
-					deleted = append(deleted, cmd.DeletedObject{ObjectName: object.ObjectName, VersionID: "removed", DeleteMarker: true, DeleteMarkerVersionID: "marker"})
+					deleted = append(deleted, objectlayer.DeletedObject{ObjectName: object.ObjectName, VersionID: "removed", DeleteMarker: true, DeleteMarkerVersionID: "marker"})
 				} else {
-					deleted = append(deleted, cmd.DeletedObject{ObjectName: object.ObjectName, VersionID: object.VersionID})
+					deleted = append(deleted, objectlayer.DeletedObject{ObjectName: object.ObjectName, VersionID: object.VersionID})
 				}
 			}
 			return deleted, nil, nil

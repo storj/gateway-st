@@ -4,8 +4,8 @@
 package miniogw
 
 import (
-	"bytes"
 	"context"
+	"crypto/md5"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/amwolff/awsig"
 	miniogo "github.com/minio/minio-go/v7"
 	"github.com/spacemonkeygo/monkit/v3"
 	"github.com/zeebo/errs"
@@ -34,7 +35,6 @@ import (
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
 	"storj.io/minio/pkg/bucket/versioning"
 	"storj.io/minio/pkg/event"
-	"storj.io/minio/pkg/hash"
 	"storj.io/minio/pkg/madmin"
 	"storj.io/minio/pkg/tags"
 	"storj.io/uplink"
@@ -271,7 +271,7 @@ var (
 // DeleteMarkerError is returned by GetObjectInfo and GetObjectNInfo when the
 // requested object version is a delete marker.
 type DeleteMarkerError struct {
-	minio.MethodNotAllowed
+	objectlayer.MethodNotAllowed
 
 	VersionID string
 }
@@ -383,11 +383,11 @@ func (layer *gatewayLayer) StorageInfo(ctx context.Context) (minio.StorageInfo, 
 	}, nil
 }
 
-func (layer *gatewayLayer) MakeBucketWithLocation(ctx context.Context, name string, opts minio.BucketOptions) (err error) {
+func (layer *gatewayLayer) MakeBucketWithLocation(ctx context.Context, name string, opts objectlayer.BucketOptions) (err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, name); err != nil {
-		return minio.BucketNameInvalid{Bucket: name}
+		return objectlayer.BucketNameInvalid{Bucket: name}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -404,24 +404,24 @@ func (layer *gatewayLayer) MakeBucketWithLocation(ctx context.Context, name stri
 	return ConvertError(err, name, "")
 }
 
-func (layer *gatewayLayer) GetBucketInfo(ctx context.Context, bucketName string) (bucketInfo minio.BucketInfo, err error) {
+func (layer *gatewayLayer) GetBucketInfo(ctx context.Context, bucketName string) (bucketInfo objectlayer.BucketInfo, err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
-		return minio.BucketInfo{}, minio.BucketNameInvalid{Bucket: bucketName}
+		return objectlayer.BucketInfo{}, objectlayer.BucketNameInvalid{Bucket: bucketName}
 	}
 
 	project, err := projectFromContext(ctx)
 	if err != nil {
-		return minio.BucketInfo{}, err
+		return objectlayer.BucketInfo{}, err
 	}
 
 	bucket, err := project.StatBucket(ctx, bucketName)
 	if err != nil {
-		return minio.BucketInfo{}, ConvertError(err, bucketName, "")
+		return objectlayer.BucketInfo{}, ConvertError(err, bucketName, "")
 	}
 
-	return minio.BucketInfo{
+	return objectlayer.BucketInfo{
 		Name:    bucket.Name,
 		Created: bucket.Created,
 	}, nil
@@ -433,7 +433,7 @@ func (layer *gatewayLayer) GetBucketLocation(ctx context.Context, bucketName str
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
-		return "", minio.BucketNameInvalid{Bucket: bucketName}
+		return "", objectlayer.BucketNameInvalid{Bucket: bucketName}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -445,7 +445,7 @@ func (layer *gatewayLayer) GetBucketLocation(ctx context.Context, bucketName str
 	return location, ConvertError(err, bucketName, "")
 }
 
-func (layer *gatewayLayer) ListBuckets(ctx context.Context) (items []minio.BucketInfo, err error) {
+func (layer *gatewayLayer) ListBuckets(ctx context.Context) (items []objectlayer.BucketInfo, err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	project, err := projectFromContext(ctx)
@@ -456,7 +456,7 @@ func (layer *gatewayLayer) ListBuckets(ctx context.Context) (items []minio.Bucke
 	buckets := project.ListBuckets(ctx, nil)
 	for buckets.Next() {
 		info := buckets.Item()
-		items = append(items, minio.BucketInfo{
+		items = append(items, objectlayer.BucketInfo{
 			Name:    info.Name,
 			Created: info.Created,
 		})
@@ -498,7 +498,7 @@ func (layer *gatewayLayer) ListLicenses(ctx context.Context, bucketName, license
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
-		return nil, minio.BucketNameInvalid{Bucket: bucketName}
+		return nil, objectlayer.BucketNameInvalid{Bucket: bucketName}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -524,7 +524,7 @@ func (layer *gatewayLayer) DeleteBucket(ctx context.Context, bucket string, forc
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return minio.BucketNameInvalid{Bucket: bucket}
+		return objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -566,7 +566,7 @@ func (layer *gatewayLayer) GetObjectLockConfig(ctx context.Context, bucketName s
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
-		return &objectlock.Config{}, minio.BucketNameInvalid{Bucket: bucketName}
+		return &objectlock.Config{}, objectlayer.BucketNameInvalid{Bucket: bucketName}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -577,13 +577,13 @@ func (layer *gatewayLayer) GetObjectLockConfig(ctx context.Context, bucketName s
 	config, err := bucket.GetBucketObjectLockConfiguration(ctx, project, bucketName)
 	if err != nil {
 		if errors.Is(err, bucket.ErrBucketNoLock) {
-			return &objectlock.Config{}, minio.BucketObjectLockConfigNotFound{Bucket: bucketName}
+			return &objectlock.Config{}, objectlayer.BucketObjectLockConfigNotFound{Bucket: bucketName}
 		}
 		return &objectlock.Config{}, ConvertError(err, bucketName, "")
 	}
 
 	if !config.Enabled {
-		return &objectlock.Config{}, minio.BucketObjectLockConfigNotFound{Bucket: bucketName}
+		return &objectlock.Config{}, objectlayer.BucketObjectLockConfigNotFound{Bucket: bucketName}
 	}
 	minioConfig := toMinioObjectLockConfiguration(config)
 
@@ -594,7 +594,7 @@ func (layer *gatewayLayer) SetObjectLockConfig(ctx context.Context, bucketName s
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
-		return minio.BucketNameInvalid{Bucket: bucketName}
+		return objectlayer.BucketNameInvalid{Bucket: bucketName}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -633,11 +633,11 @@ func (layer *gatewayLayer) SetObjectLockConfig(ctx context.Context, bucketName s
 	return ConvertError(err, bucketName, "")
 }
 
-func (layer *gatewayLayer) GetObjectNInfo(ctx context.Context, bucket, object string, rs *minio.HTTPRangeSpec, h http.Header, lockType minio.LockType, opts objectlayer.ObjectOptions) (reader *objectlayer.GetObjectReader, err error) {
+func (layer *gatewayLayer) GetObjectNInfo(ctx context.Context, bucket, object string, rs *objectlayer.HTTPRangeSpec, h http.Header, lockType objectlayer.LockType, opts objectlayer.ObjectOptions) (reader *objectlayer.GetObjectReader, err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return nil, minio.BucketNameInvalid{Bucket: bucket}
+		return nil, objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -698,7 +698,7 @@ func (layer *gatewayLayer) GetObjectNInfo(ctx context.Context, bucket, object st
 	return objectlayer.NewGetObjectReader(r, objectInfo, opts, downloadCloser)
 }
 
-func rangeSpecToDownloadOptions(rs *minio.HTTPRangeSpec) (opts *versioned.DownloadObjectOptions, err error) {
+func rangeSpecToDownloadOptions(rs *objectlayer.HTTPRangeSpec) (opts *versioned.DownloadObjectOptions, err error) {
 	switch {
 	// Case 1: Not present -> represented by a nil RangeSpec
 	case rs == nil:
@@ -727,7 +727,7 @@ func rangeSpecToDownloadOptions(rs *minio.HTTPRangeSpec) (opts *versioned.Downlo
 	default:
 		// note: we do not specify ResourceSize here because that would require
 		// an additional stat call to get the ContentLength from metadata.
-		return nil, minio.InvalidRange{OffsetBegin: rs.Start, OffsetEnd: rs.End}
+		return nil, objectlayer.InvalidRange{OffsetBegin: rs.Start, OffsetEnd: rs.End}
 	}
 }
 
@@ -758,7 +758,7 @@ func (layer *gatewayLayer) GetObjectInfo(ctx context.Context, bucket, objectPath
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return objectlayer.ObjectInfo{}, minio.BucketNameInvalid{Bucket: bucket}
+		return objectlayer.ObjectInfo{}, objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -837,26 +837,26 @@ func (layer *gatewayLayer) objectParts(ctx context.Context, project *uplink.Proj
 func convertReadError(err error, bucket, object, versionID string) error {
 	if errors.Is(err, versioned.ErrMethodNotAllowed) {
 		return DeleteMarkerError{
-			MethodNotAllowed: minio.MethodNotAllowed{Bucket: bucket, Object: object},
+			MethodNotAllowed: objectlayer.MethodNotAllowed{Bucket: bucket, Object: object},
 			VersionID:        versionID,
 		}
 	}
 	return ConvertError(err, bucket, object)
 }
 
-func (layer *gatewayLayer) PutObject(ctx context.Context, bucket, object string, data *minio.PutObjReader, opts objectlayer.ObjectOptions) (objInfo objectlayer.ObjectInfo, err error) {
+func (layer *gatewayLayer) PutObject(ctx context.Context, bucket, object string, data *objectlayer.PutObjReader, opts objectlayer.ObjectOptions) (objInfo objectlayer.ObjectInfo, err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return objectlayer.ObjectInfo{}, minio.BucketNameInvalid{Bucket: bucket}
+		return objectlayer.ObjectInfo{}, objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	if len(object) > memory.KiB.Int() { // https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-keys.html
-		return objectlayer.ObjectInfo{}, minio.ObjectNameTooLong{Bucket: bucket, Object: object}
+		return objectlayer.ObjectInfo{}, objectlayer.ObjectNameTooLong{Bucket: bucket, Object: object}
 	}
 
 	if storageClass, ok := opts.UserDefined[xhttp.AmzStorageClass]; ok && storageClass != storageclass.STANDARD {
-		return objectlayer.ObjectInfo{}, minio.NotImplemented{Message: "PutObject (storage class)"}
+		return objectlayer.ObjectInfo{}, objectlayer.NotImplemented{Message: "PutObject (storage class)"}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -865,11 +865,7 @@ func (layer *gatewayLayer) PutObject(ctx context.Context, bucket, object string,
 	}
 
 	if data == nil {
-		hashReader, err := hash.NewDefaultReader(bytes.NewReader([]byte{}), 0, "", "", 0)
-		if err != nil {
-			return objectlayer.ObjectInfo{}, ConvertError(err, bucket, object)
-		}
-		data = minio.NewPutObjReader(hashReader)
+		data = objectlayer.NewPutObjReader(emptyData{}, 0)
 	}
 
 	e, err := parseTTL(opts.UserDefined)
@@ -930,14 +926,14 @@ func (layer *gatewayLayer) PutObject(ctx context.Context, bucket, object string,
 			if upload.Abort() != nil {
 				mon.Event("PutObject_abort_failed")
 			}
-			return objectlayer.ObjectInfo{}, minio.ObjectTooSmall{}
+			return objectlayer.ObjectInfo{}, objectlayer.ObjectTooSmall{}
 		}
 
 		if size > lengthRange.Max {
 			if upload.Abort() != nil {
 				mon.Event("PutObject_abort_failed")
 			}
-			return objectlayer.ObjectInfo{}, minio.ObjectTooLarge{}
+			return objectlayer.ObjectInfo{}, objectlayer.ObjectTooLarge{}
 		}
 	}
 
@@ -995,35 +991,35 @@ func (layer *gatewayLayer) CopyObject(ctx context.Context, srcBucket, srcObject,
 
 	// S3 doesn't support destination VersionID but let's handle this just in case
 	if destOpts.VersionID != "" {
-		return objectlayer.ObjectInfo{}, minio.NotImplemented{}
+		return objectlayer.ObjectInfo{}, objectlayer.NotImplemented{}
 	}
 
 	srcAndDestSame := srcBucket == destBucket && srcObject == destObject
 
 	if layer.compatibilityConfig.DisableCopyObject && !srcAndDestSame {
-		return objectlayer.ObjectInfo{}, minio.NotImplemented{Message: "CopyObject"}
+		return objectlayer.ObjectInfo{}, objectlayer.NotImplemented{Message: "CopyObject"}
 	}
 
 	if len(destObject) > memory.KiB.Int() { // https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-keys.html
-		return objectlayer.ObjectInfo{}, minio.ObjectNameTooLong{Bucket: destBucket, Object: destObject}
+		return objectlayer.ObjectInfo{}, objectlayer.ObjectNameTooLong{Bucket: destBucket, Object: destObject}
 	}
 
 	if storageClass, ok := srcInfo.UserDefined[xhttp.AmzStorageClass]; ok && storageClass != storageclass.STANDARD {
-		return objectlayer.ObjectInfo{}, minio.NotImplemented{Message: "CopyObject (storage class)"}
+		return objectlayer.ObjectInfo{}, objectlayer.NotImplemented{Message: "CopyObject (storage class)"}
 	}
 
 	switch {
 	case srcObject == "":
-		return objectlayer.ObjectInfo{}, minio.ObjectNameInvalid{Bucket: srcBucket}
+		return objectlayer.ObjectInfo{}, objectlayer.ObjectNameInvalid{Bucket: srcBucket}
 	case destObject == "":
-		return objectlayer.ObjectInfo{}, minio.ObjectNameInvalid{Bucket: destBucket}
+		return objectlayer.ObjectInfo{}, objectlayer.ObjectNameInvalid{Bucket: destBucket}
 	}
 
 	if err := ValidateBucket(ctx, srcBucket); err != nil {
-		return objectlayer.ObjectInfo{}, minio.BucketNameInvalid{Bucket: srcBucket}
+		return objectlayer.ObjectInfo{}, objectlayer.BucketNameInvalid{Bucket: srcBucket}
 	}
 	if err := ValidateBucket(ctx, destBucket); err != nil {
-		return objectlayer.ObjectInfo{}, minio.BucketNameInvalid{Bucket: destBucket}
+		return objectlayer.ObjectInfo{}, objectlayer.BucketNameInvalid{Bucket: destBucket}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -1115,9 +1111,9 @@ func (layer *gatewayLayer) CopyObject(ctx context.Context, srcBucket, srcObject,
 		// TODO how we can improve it, its ugly
 		if errors.Is(err, uplink.ErrBucketNotFound) {
 			if strings.Contains(err.Error(), srcBucket) {
-				return objectlayer.ObjectInfo{}, minio.BucketNotFound{Bucket: srcBucket}
+				return objectlayer.ObjectInfo{}, objectlayer.BucketNotFound{Bucket: srcBucket}
 			} else if strings.Contains(err.Error(), destBucket) {
-				return objectlayer.ObjectInfo{}, minio.BucketNotFound{Bucket: destBucket}
+				return objectlayer.ObjectInfo{}, objectlayer.BucketNotFound{Bucket: destBucket}
 			}
 		}
 		return objectlayer.ObjectInfo{}, ConvertError(err, destBucket, destObject)
@@ -1147,7 +1143,7 @@ func (layer *gatewayLayer) DeleteObject(ctx context.Context, bucket, objectPath 
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return objectlayer.ObjectInfo{}, minio.BucketNameInvalid{Bucket: bucket}
+		return objectlayer.ObjectInfo{}, objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -1181,11 +1177,11 @@ func (layer *gatewayLayer) DeleteObject(ctx context.Context, bucket, objectPath 
 	return layer.minioVersionedObjectInfo(bucket, object), nil
 }
 
-func (layer *gatewayLayer) DeleteObjects(ctx context.Context, bucket string, objects []minio.ObjectToDelete, opts objectlayer.ObjectOptions) (deletedObjects []minio.DeletedObject, deleteErrors []minio.DeleteObjectsError, err error) {
+func (layer *gatewayLayer) DeleteObjects(ctx context.Context, bucket string, objects []objectlayer.ObjectToDelete, opts objectlayer.ObjectOptions) (deletedObjects []objectlayer.DeletedObject, deleteErrors []objectlayer.DeleteObjectsError, err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return nil, nil, minio.BucketNameInvalid{Bucket: bucket}
+		return nil, nil, objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -1224,12 +1220,12 @@ func (layer *gatewayLayer) DeleteObjects(ctx context.Context, bucket string, obj
 		}
 	}
 
-	deletedObjects = make([]minio.DeletedObject, 0, len(results)-numErrs)
-	deleteErrors = make([]minio.DeleteObjectsError, 0, numErrs)
+	deletedObjects = make([]objectlayer.DeletedObject, 0, len(results)-numErrs)
+	deleteErrors = make([]objectlayer.DeleteObjectsError, 0, numErrs)
 	for _, result := range results {
 		switch result.Status {
 		case storj.DeleteObjectsStatusOK:
-			deleted := minio.DeletedObject{
+			deleted := objectlayer.DeletedObject{
 				ObjectName: result.ObjectKey,
 			}
 			if result.Removed != nil {
@@ -1245,12 +1241,12 @@ func (layer *gatewayLayer) DeleteObjects(ctx context.Context, bucket string, obj
 			}
 			deletedObjects = append(deletedObjects, deleted)
 		case storj.DeleteObjectsStatusNotFound:
-			deletedObjects = append(deletedObjects, minio.DeletedObject{
+			deletedObjects = append(deletedObjects, objectlayer.DeletedObject{
 				ObjectName: result.ObjectKey,
 				VersionID:  encodeVersionID(result.RequestedVersion),
 			})
 		default:
-			deleteErrors = append(deleteErrors, minio.DeleteObjectsError{
+			deleteErrors = append(deleteErrors, objectlayer.DeleteObjectsError{
 				ObjectName: result.ObjectKey,
 				VersionID:  encodeVersionID(result.RequestedVersion),
 				Error:      convertDeleteObjectsStatus(result.Status),
@@ -1272,15 +1268,15 @@ func convertDeleteObjectsStatus(status storj.DeleteObjectsStatus) error {
 	}
 }
 
-func (layer *gatewayLayer) deleteObjectsFallback(ctx context.Context, bucket string, objects []minio.ObjectToDelete, opts objectlayer.ObjectOptions) ([]minio.DeletedObject, []minio.DeleteObjectsError) {
-	deletedObjects, deleteErrors := make([]minio.DeletedObject, 0, len(objects)), make([]minio.DeleteObjectsError, 0, len(objects))
+func (layer *gatewayLayer) deleteObjectsFallback(ctx context.Context, bucket string, objects []objectlayer.ObjectToDelete, opts objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError) {
+	deletedObjects, deleteErrors := make([]objectlayer.DeletedObject, 0, len(objects)), make([]objectlayer.DeleteObjectsError, 0, len(objects))
 
 	limiter := sync2.NewLimiter(layer.compatibilityConfig.DeleteObjectsConcurrency)
 
 	type deleteResult struct {
 		index       int
-		deleted     *minio.DeletedObject
-		deleteError *minio.DeleteObjectsError
+		deleted     *objectlayer.DeletedObject
+		deleteError *objectlayer.DeleteObjectsError
 	}
 
 	finished := make(map[int]struct{}, len(objects))
@@ -1318,10 +1314,10 @@ func (layer *gatewayLayer) deleteObjectsFallback(ctx context.Context, bucket str
 	if ctx.Err() != nil {
 		for i, object := range objects {
 			if _, ok := finished[i]; !ok {
-				deleteErrors = append(deleteErrors, minio.DeleteObjectsError{
+				deleteErrors = append(deleteErrors, objectlayer.DeleteObjectsError{
 					ObjectName: object.ObjectName,
 					VersionID:  object.VersionID,
-					Error:      minio.OperationTimedOut{},
+					Error:      objectlayer.OperationTimedOut{},
 				})
 			}
 		}
@@ -1330,17 +1326,17 @@ func (layer *gatewayLayer) deleteObjectsFallback(ctx context.Context, bucket str
 	return deletedObjects, deleteErrors
 }
 
-func (layer *gatewayLayer) deleteObjectsFallbackSingle(ctx context.Context, bucket string, object minio.ObjectToDelete, opts objectlayer.ObjectOptions) (*minio.DeletedObject, *minio.DeleteObjectsError) {
+func (layer *gatewayLayer) deleteObjectsFallbackSingle(ctx context.Context, bucket string, object objectlayer.ObjectToDelete, opts objectlayer.ObjectOptions) (*objectlayer.DeletedObject, *objectlayer.DeleteObjectsError) {
 	info, err := layer.DeleteObject(ctx, bucket, object.ObjectName, opts)
-	if err != nil && !errors.As(err, &minio.ObjectNotFound{}) {
-		return nil, &minio.DeleteObjectsError{
+	if err != nil && !errors.As(err, &objectlayer.ObjectNotFound{}) {
+		return nil, &objectlayer.DeleteObjectsError{
 			ObjectName: object.ObjectName,
 			VersionID:  object.VersionID,
 			Error:      ConvertError(err, bucket, object.ObjectName),
 		}
 	}
 
-	deleted := &minio.DeletedObject{
+	deleted := &objectlayer.DeletedObject{
 		ObjectName:   object.ObjectName,
 		VersionID:    info.VersionID,
 		DeleteMarker: info.DeleteMarker,
@@ -1361,11 +1357,11 @@ func (layer *gatewayLayer) PutObjectTags(ctx context.Context, bucket, objectPath
 
 	// TODO(ver): not implemented yet
 	if opts.VersionID != "" {
-		return objectlayer.ObjectInfo{}, minio.NotImplemented{}
+		return objectlayer.ObjectInfo{}, objectlayer.NotImplemented{}
 	}
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return objectlayer.ObjectInfo{}, minio.BucketNameInvalid{Bucket: bucket}
+		return objectlayer.ObjectInfo{}, objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -1407,7 +1403,7 @@ func (layer *gatewayLayer) GetObjectTags(ctx context.Context, bucket, objectPath
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return nil, minio.BucketNameInvalid{Bucket: bucket}
+		return nil, objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -1440,11 +1436,11 @@ func (layer *gatewayLayer) DeleteObjectTags(ctx context.Context, bucket, objectP
 
 	// TODO(ver): not implemented yet
 	if opts.VersionID != "" {
-		return objectlayer.ObjectInfo{}, minio.NotImplemented{}
+		return objectlayer.ObjectInfo{}, objectlayer.NotImplemented{}
 	}
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return objectlayer.ObjectInfo{}, minio.BucketNameInvalid{Bucket: bucket}
+		return objectlayer.ObjectInfo{}, objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -1483,7 +1479,7 @@ func (layer *gatewayLayer) GetBucketVersioning(ctx context.Context, bucketName s
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
-		return nil, minio.BucketNameInvalid{Bucket: bucketName}
+		return nil, objectlayer.BucketNameInvalid{Bucket: bucketName}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -1513,7 +1509,7 @@ func (layer *gatewayLayer) SetBucketVersioning(ctx context.Context, bucketName s
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
-		return minio.BucketNameInvalid{Bucket: bucketName}
+		return objectlayer.BucketNameInvalid{Bucket: bucketName}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -1553,7 +1549,7 @@ func (layer *gatewayLayer) GetObjectLegalHold(ctx context.Context, bucketName, o
 	defer mon.Task()(&ctx)(&err)
 
 	if err = ValidateBucket(ctx, bucketName); err != nil {
-		return nil, minio.BucketNameInvalid{Bucket: bucketName}
+		return nil, objectlayer.BucketNameInvalid{Bucket: bucketName}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -1583,7 +1579,7 @@ func (layer *gatewayLayer) SetObjectLegalHold(ctx context.Context, bucketName, o
 	defer mon.Task()(&ctx)(&err)
 
 	if err = ValidateBucket(ctx, bucketName); err != nil {
-		return minio.BucketNameInvalid{Bucket: bucketName}
+		return objectlayer.BucketNameInvalid{Bucket: bucketName}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -1611,7 +1607,7 @@ func (layer *gatewayLayer) GetObjectRetention(ctx context.Context, bucketName, o
 	defer mon.Task()(&ctx)(&err)
 
 	if err = ValidateBucket(ctx, bucketName); err != nil {
-		return nil, minio.BucketNameInvalid{Bucket: bucketName}
+		return nil, objectlayer.BucketNameInvalid{Bucket: bucketName}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -1644,7 +1640,7 @@ func (layer *gatewayLayer) SetObjectRetention(ctx context.Context, bucketName, o
 	defer mon.Task()(&ctx)(&err)
 
 	if err = ValidateBucket(ctx, bucketName); err != nil {
-		return minio.BucketNameInvalid{Bucket: bucketName}
+		return objectlayer.BucketNameInvalid{Bucket: bucketName}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -1679,7 +1675,7 @@ func (layer *gatewayLayer) GetBucketTagging(ctx context.Context, bucketName stri
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
-		return nil, minio.BucketNameInvalid{Bucket: bucketName}
+		return nil, objectlayer.BucketNameInvalid{Bucket: bucketName}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -1705,7 +1701,7 @@ func (layer *gatewayLayer) SetBucketTagging(ctx context.Context, bucketName stri
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
-		return minio.BucketNameInvalid{Bucket: bucketName}
+		return objectlayer.BucketNameInvalid{Bucket: bucketName}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -1756,7 +1752,7 @@ func (layer *gatewayLayer) GetBucketNotificationConfig(ctx context.Context, buck
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
-		return nil, minio.BucketNameInvalid{Bucket: bucketName}
+		return nil, objectlayer.BucketNameInvalid{Bucket: bucketName}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -1782,20 +1778,20 @@ func (layer *gatewayLayer) SetBucketNotificationConfig(ctx context.Context, buck
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
-		return minio.BucketNameInvalid{Bucket: bucketName}
+		return objectlayer.BucketNameInvalid{Bucket: bucketName}
 	}
 
 	if config != nil {
 		// Validate that only Google Pub/Sub (Topic) destinations are used
 		// Reject SQS queues and Lambda functions
 		if len(config.QueueList) > 0 || len(config.LambdaList) > 0 {
-			return minio.NotImplemented{
+			return objectlayer.NotImplemented{
 				Message: "SQS queues and Lambda functions are not supported. Only Google Pub/Sub topic destinations are allowed.",
 			}
 		}
 		// Only a single Topic destination is supported
 		if len(config.TopicList) > 1 {
-			return minio.InvalidArgument{
+			return objectlayer.InvalidArgument{
 				Bucket: bucketName,
 				Err:    errs.New("only a single topic destination is supported per bucket"),
 			}
@@ -1919,6 +1915,16 @@ func convertFromMinioEventConfig(config *event.Config) *metaclient.BucketNotific
 	}
 }
 
+// emptyData is the data of an empty object.
+type emptyData struct{}
+
+func (emptyData) Read([]byte) (int, error) { return 0, io.EOF }
+
+func (emptyData) Checksums() (map[awsig.ChecksumAlgorithm][]byte, error) {
+	md5 := md5.Sum(nil)
+	return map[awsig.ChecksumAlgorithm][]byte{awsig.AlgorithmMD5: md5[:]}, nil
+}
+
 // ConvertError translates Storj-specific err associated with object to
 // MinIO/S3-specific error. It returns nil if err is nil.
 func ConvertError(err error, bucketName, object string) error {
@@ -1936,21 +1942,21 @@ func ConvertError(err error, bucketName, object string) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, uplink.ErrBucketNameInvalid):
-		return minio.BucketNameInvalid{Bucket: bucketName}
+		return objectlayer.BucketNameInvalid{Bucket: bucketName}
 	case errors.Is(err, uplink.ErrBucketAlreadyExists):
-		return minio.BucketAlreadyExists{Bucket: bucketName}
+		return objectlayer.BucketAlreadyExists{Bucket: bucketName}
 	case errors.Is(err, bucket.ErrInvalidPlacement):
 		return ErrBucketInvalidPlacement
 	case errors.Is(err, bucket.ErrConflictingPlacement):
 		return ErrBucketConflictingPlacement
 	case errors.Is(err, uplink.ErrBucketNotFound):
-		return minio.BucketNotFound{Bucket: bucketName}
+		return objectlayer.BucketNotFound{Bucket: bucketName}
 	case errors.Is(err, uplink.ErrBucketNotEmpty):
-		return minio.BucketNotEmpty{Bucket: bucketName}
+		return objectlayer.BucketNotEmpty{Bucket: bucketName}
 	case errors.Is(err, uplink.ErrObjectKeyInvalid):
-		return minio.ObjectNameInvalid{Bucket: bucketName, Object: object}
+		return objectlayer.ObjectNameInvalid{Bucket: bucketName, Object: object}
 	case errors.Is(err, uplink.ErrObjectNotFound):
-		return minio.ObjectNotFound{Bucket: bucketName, Object: object}
+		return objectlayer.ObjectNotFound{Bucket: bucketName, Object: object}
 	case errors.Is(err, uplink.ErrBandwidthLimitExceeded):
 		return ErrBandwidthLimitExceeded
 	case errors.Is(err, uplink.ErrStorageLimitExceeded):
@@ -1958,13 +1964,13 @@ func ConvertError(err error, bucketName, object string) error {
 	case errors.Is(err, uplink.ErrSegmentsLimitExceeded):
 		return ErrSegmentsLimitExceeded
 	case errors.Is(err, uplink.ErrPermissionDenied):
-		return minio.PrefixAccessDenied{Bucket: bucketName, Object: object}
+		return objectlayer.PrefixAccessDenied{Bucket: bucketName, Object: object}
 	case errors.Is(err, uplink.ErrTooManyRequests):
 		return ErrSlowDown
 	case errors.Is(err, uplink.ErrBucketLimitExceeded):
 		return ErrTooManyBuckets
 	case errors.Is(err, versioned.ErrMethodNotAllowed):
-		return minio.MethodNotAllowed{Bucket: bucketName, Object: object}
+		return objectlayer.MethodNotAllowed{Bucket: bucketName, Object: object}
 	case errors.Is(err, versioned.ErrMetadataTooLarge):
 		return ErrMetadataTooLarge
 	case errors.Is(err, io.ErrUnexpectedEOF):
@@ -1972,13 +1978,13 @@ func ConvertError(err error, bucketName, object string) error {
 		// io.ErrUnexpectedEOF is IncompleteBody. Err keeps the cause for the api package, which can.
 		//
 		// TODO: return the error unchanged once storj.io/minio is dropped.
-		return minio.IncompleteBody{Bucket: bucketName, Object: object, Err: err}
+		return objectlayer.IncompleteBody{Bucket: bucketName, Object: object, Err: err}
 	case errors.Is(err, versioned.ErrFailedPrecondition):
 		return ErrFailedPrecondition
 	case errors.Is(err, versioned.ErrUnexpectedChecksumAlgorithm):
 		return objectlayer.ErrCopyChecksumAlgorithm
 	case errors.Is(err, versioned.ErrUnimplemented), errors.Is(err, bucket.ErrUnimplemented), errors.Is(err, versioned.ErrChecksumsUnsupported):
-		return minio.NotImplemented{Message: err.Error()}
+		return objectlayer.NotImplemented{Message: err.Error()}
 	case errors.Is(err, syscall.ECONNRESET):
 		// This specific error happens when the satellite shuts down or is
 		// extremely busy. An event like this might happen during, e.g.
@@ -1989,7 +1995,7 @@ func ConvertError(err error, bucketName, object string) error {
 		mon.Event("connection reset by peer")
 		// There's not much we can do at this point but report that we won't
 		// continue with this request.
-		return minio.OperationTimedOut{}
+		return objectlayer.OperationTimedOut{}
 	default:
 		return err
 	}
@@ -2004,13 +2010,13 @@ func asObjectLockError(bucketName, object string, err error) error {
 	case errors.Is(err, bucket.ErrBucketInvalidObjectLockConfig):
 		return ErrBucketInvalidObjectLockConfig
 	case errors.Is(err, versioned.ErrObjectLockInvalidObjectState):
-		return minio.MethodNotAllowed{Bucket: bucketName, Object: object}
+		return objectlayer.MethodNotAllowed{Bucket: bucketName, Object: object}
 	case errors.Is(err, versioned.ErrRetentionNotFound):
 		return ErrRetentionNotFound
 	case errors.Is(err, versioned.ErrObjectProtected):
 		return ErrObjectProtected
 	case errors.Is(err, privateProject.ErrLockNotEnabled):
-		return minio.NotImplemented{Message: "Object Lock feature is not enabled"}
+		return objectlayer.NotImplemented{Message: "Object Lock feature is not enabled"}
 	default:
 		return nil
 	}
@@ -2043,7 +2049,7 @@ func asDeleteObjectsError(err error) error {
 func asBucketTaggingError(bucketName string, err error) error {
 	switch {
 	case errors.Is(err, bucket.ErrTagsNotFound):
-		return minio.BucketTaggingNotFound{Bucket: bucketName}
+		return objectlayer.BucketTaggingNotFound{Bucket: bucketName}
 	case errors.Is(err, bucket.ErrTooManyTags):
 		return ErrBucketTooManyTags
 	case errors.Is(err, bucket.ErrTagKeyInvalid), errors.Is(err, bucket.ErrTagValueInvalid):
@@ -2283,7 +2289,7 @@ func verifyIfNoneMatch(val []string) error {
 		return nil
 	}
 	if len(val) > 1 || val[0] != "*" {
-		return minio.NotImplemented{Message: "If-None-Match only supports a single value of '*'"}
+		return objectlayer.NotImplemented{Message: "If-None-Match only supports a single value of '*'"}
 	}
 	return nil
 }

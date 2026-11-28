@@ -6,6 +6,8 @@ package fsobjects_test
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
+	"hash"
 	"io"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amwolff/awsig"
 	"github.com/gorilla/mux"
 	minio "github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -21,7 +24,6 @@ import (
 	"storj.io/gateway/api"
 	"storj.io/gateway/api/internal/fsobjects"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/pkg/hash"
 )
 
 type testCredentials struct{}
@@ -137,9 +139,7 @@ func TestListingLimits(t *testing.T) {
 	layer := fsobjects.New(t.TempDir())
 	require.NoError(t, layer.MakeBucketWithLocation(ctx, "bucket", objectlayer.BucketOptions{}))
 	for _, key := range []string{"a", "b"} {
-		r, err := hash.NewDefaultReader(strings.NewReader(""), 0, "", "", 0)
-		require.NoError(t, err)
-		_, err = layer.PutObject(ctx, "bucket", key, objectlayer.NewPutObjReader(r), objectlayer.ObjectOptions{})
+		_, err := layer.PutObject(ctx, "bucket", key, newPutObjReader(""), objectlayer.ObjectOptions{})
 		require.NoError(t, err)
 	}
 
@@ -158,11 +158,25 @@ func TestListingLimits(t *testing.T) {
 	require.NotEmpty(t, versions.NextVersionIDMarker)
 }
 
+// md5Reader is an awsig.Reader that computes the MD5 of what's read.
+type md5Reader struct {
+	io.Reader
+	hash hash.Hash
+}
+
+func (r md5Reader) Checksums() (map[awsig.ChecksumAlgorithm][]byte, error) {
+	return map[awsig.ChecksumAlgorithm][]byte{awsig.AlgorithmMD5: r.hash.Sum(nil)}, nil
+}
+
+// newPutObjReader returns a PutObjReader of data.
+func newPutObjReader(data string) *objectlayer.PutObjReader {
+	h := md5.New()
+	return objectlayer.NewPutObjReader(md5Reader{io.TeeReader(strings.NewReader(data), h), h}, int64(len(data)))
+}
+
 func put(t *testing.T, layer *fsobjects.Layer, bucket, key string, opts objectlayer.ObjectOptions) objectlayer.ObjectInfo {
 	t.Helper()
-	r, err := hash.NewDefaultReader(strings.NewReader(key), int64(len(key)), "", "", int64(len(key)))
-	require.NoError(t, err)
-	info, err := layer.PutObject(t.Context(), bucket, key, objectlayer.NewPutObjReader(r), opts)
+	info, err := layer.PutObject(t.Context(), bucket, key, newPutObjReader(key), opts)
 	require.NoError(t, err)
 	return info
 }
@@ -298,8 +312,6 @@ func TestObjectLock(t *testing.T) {
 	put(t, layer, "plain", "key", objectlayer.ObjectOptions{})
 	_, err = layer.GetObjectRetention(ctx, "plain", "key", "")
 	require.ErrorIs(t, err, fsobjects.ErrObjectLockNotEnabled)
-	r, err := hash.NewDefaultReader(strings.NewReader(""), 0, "", "", 0)
-	require.NoError(t, err)
-	_, err = layer.PutObject(ctx, "plain", "key", objectlayer.NewPutObjReader(r), objectlayer.ObjectOptions{Retention: governance})
+	_, err = layer.PutObject(ctx, "plain", "key", newPutObjReader(""), objectlayer.ObjectOptions{Retention: governance})
 	require.ErrorIs(t, err, fsobjects.ErrObjectLockNotEnabled)
 }

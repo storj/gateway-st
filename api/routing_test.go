@@ -24,7 +24,6 @@ import (
 	"storj.io/gateway/api"
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/cmd"
 )
 
 // routingObjectLayer extends fakeObjectLayer with bucket-level methods.
@@ -100,7 +99,7 @@ func TestObjectKeyIsNotCleaned(t *testing.T) {
 
 func TestBucketRoutesDoNotMatchObjectPaths(t *testing.T) {
 	objectAPI := &fakeObjectLayer{
-		deleteObjects: func(context.Context, string, []cmd.ObjectToDelete, objectlayer.ObjectOptions) ([]cmd.DeletedObject, []cmd.DeleteObjectsError, error) {
+		deleteObjects: func(context.Context, string, []objectlayer.ObjectToDelete, objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError, error) {
 			t.Error("DeleteObjects must not be called")
 			return nil, nil, nil
 		},
@@ -126,7 +125,7 @@ func TestPostObjectContentTypeIsCaseInsensitive(t *testing.T) {
 
 func TestVirtualHostedRequestsDoNotFallThroughToPathStyle(t *testing.T) {
 	objectAPI := &fakeObjectLayer{
-		deleteObjects: func(context.Context, string, []cmd.ObjectToDelete, objectlayer.ObjectOptions) ([]cmd.DeletedObject, []cmd.DeleteObjectsError, error) {
+		deleteObjects: func(context.Context, string, []objectlayer.ObjectToDelete, objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError, error) {
 			t.Error("DeleteObjects must not be called")
 			return nil, nil, nil
 		},
@@ -150,8 +149,8 @@ func TestVirtualHostedRequestsDoNotFallThroughToPathStyle(t *testing.T) {
 
 func TestResponseWriterWithoutFlusher(t *testing.T) {
 	objectAPI := &fakeObjectLayer{
-		listBuckets: func(context.Context) ([]cmd.BucketInfo, error) {
-			return []cmd.BucketInfo{{Name: "bucket"}}, nil
+		listBuckets: func(context.Context) ([]objectlayer.BucketInfo, error) {
+			return []objectlayer.BucketInfo{{Name: "bucket"}}, nil
 		},
 	}
 	router := mux.NewRouter()
@@ -168,7 +167,7 @@ func TestResponseWriterWithoutFlusher(t *testing.T) {
 
 func TestRequestIDsAreRandom(t *testing.T) {
 	objectAPI := &fakeObjectLayer{
-		listBuckets: func(context.Context) ([]cmd.BucketInfo, error) { return nil, nil },
+		listBuckets: func(context.Context) ([]objectlayer.BucketInfo, error) { return nil, nil },
 	}
 
 	first := serve(t, objectAPI, http.MethodGet, "/", nil, nil).Header
@@ -209,8 +208,8 @@ func TestOverlappingDomains(t *testing.T) {
 	var gotBucket, gotObject string
 	objectAPI := &routingObjectLayer{
 		fakeObjectLayer: &fakeObjectLayer{
-			listBuckets: func(context.Context) ([]cmd.BucketInfo, error) {
-				return []cmd.BucketInfo{{Name: "listed"}}, nil
+			listBuckets: func(context.Context) ([]objectlayer.BucketInfo, error) {
+				return []objectlayer.BucketInfo{{Name: "listed"}}, nil
 			},
 			deleteObject: func(_ context.Context, bucket, object string, _ objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
 				gotObject = bucket + "/" + object
@@ -556,7 +555,7 @@ func TestRoutesAreNamedAfterOperations(t *testing.T) {
 // and can answer it instead of its handler, like edge's concurrency limiter.
 func TestWithMiddleware(t *testing.T) {
 	objectAPI := &fakeObjectLayer{
-		listBuckets: func(context.Context) ([]cmd.BucketInfo, error) { return nil, nil },
+		listBuckets: func(context.Context) ([]objectlayer.BucketInfo, error) { return nil, nil },
 	}
 	var operations []string
 	var s3API *api.API

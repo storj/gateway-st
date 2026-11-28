@@ -16,7 +16,6 @@ import (
 
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/cmd"
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
 )
 
@@ -60,12 +59,12 @@ func TestGetChecksumMismatchFromErrorPriority(t *testing.T) {
 }
 
 func TestObjectLayerErrorMessages(t *testing.T) {
-	resp, ok := errToResponse(cmd.NotImplemented{Message: "UploadPartCopy: not enabled"})
+	resp, ok := errToResponse(objectlayer.NotImplemented{Message: "UploadPartCopy: not enabled"})
 	require.True(t, ok)
 	require.Equal(t, http.StatusNotImplemented, resp.HTTPStatusCode)
 	require.Equal(t, "UploadPartCopy: not enabled", resp.Description)
 
-	resp, ok = errToResponse(cmd.InvalidArgument{Bucket: "bucket", Object: "key", Err: errors.New("partID is out of range")})
+	resp, ok = errToResponse(objectlayer.InvalidArgument{Bucket: "bucket", Object: "key", Err: errors.New("partID is out of range")})
 	require.True(t, ok)
 	require.Equal(t, http.StatusBadRequest, resp.HTTPStatusCode)
 	require.Equal(t, "InvalidArgument", resp.Code)

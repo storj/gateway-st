@@ -5,6 +5,9 @@ package minioobjectlayer_test
 
 import (
 	"context"
+	"crypto/md5"
+	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"reflect"
@@ -16,9 +19,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"storj.io/common/testcontext"
+	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/gateway/miniogw/minioobjectlayer"
 	minio "storj.io/minio/cmd"
+	"storj.io/minio/pkg/hash"
 )
 
 type fakeLayer struct {
@@ -29,6 +34,19 @@ type fakeLayer struct {
 	srcInfo objectlayer.ObjectInfo
 	opts    objectlayer.ObjectOptions
 	cleanup int
+
+	// err is returned by DeleteBucket and DeleteObjects.
+	err error
+	// put is what PutObject read, and putMD5 the MD5 that its reader computed.
+	put, putMD5 string
+}
+
+func (f *fakeLayer) DeleteBucket(ctx context.Context, bucket string, forceDelete bool) error {
+	return f.err
+}
+
+func (f *fakeLayer) DeleteObjects(ctx context.Context, bucket string, objects []objectlayer.ObjectToDelete, opts objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError, error) {
+	return nil, []objectlayer.DeleteObjectsError{{ObjectName: objects[0].ObjectName, Error: f.err}}, nil
 }
 
 func (f *fakeLayer) GetObjectInfo(ctx context.Context, bucket, object string, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
@@ -46,6 +64,16 @@ func (f *fakeLayer) CopyObject(ctx context.Context, srcBucket, srcObject, dstBuc
 
 func (f *fakeLayer) PutObject(ctx context.Context, bucket, object string, data *objectlayer.PutObjReader, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
 	f.opts = opts
+	if data != nil {
+		put, err := io.ReadAll(data)
+		if err != nil {
+			return objectlayer.ObjectInfo{}, err
+		}
+		f.put = string(put)
+		if f.putMD5, err = data.MD5HexString(); err != nil {
+			return objectlayer.ObjectInfo{}, err
+		}
+	}
 	return objectlayer.ObjectInfo{}, nil
 }
 
@@ -171,4 +199,64 @@ func TestGetObjectNInfo(t *testing.T) {
 		require.NoError(t, reader.Close())
 		assert.Equal(t, 1, fake.cleanup)
 	})
+}
+
+func TestErrors(t *testing.T) {
+	ctx := testcontext.New(t)
+
+	unknown := errors.New("unknown")
+	for _, tt := range []struct {
+		err  error
+		want error
+	}{
+		{objectlayer.BucketNameInvalid{Bucket: "b"}, minio.BucketNameInvalid{Bucket: "b"}},
+		{objectlayer.BucketNotFound{Bucket: "b"}, minio.BucketNotFound{Bucket: "b"}},
+		{objectlayer.BucketAlreadyExists{Bucket: "b"}, minio.BucketAlreadyExists{Bucket: "b"}},
+		{objectlayer.BucketNotEmpty{Bucket: "b"}, minio.BucketNotEmpty{Bucket: "b"}},
+		{objectlayer.BucketTaggingNotFound{Bucket: "b"}, minio.BucketTaggingNotFound{Bucket: "b"}},
+		{objectlayer.BucketObjectLockConfigNotFound{Bucket: "b"}, minio.BucketObjectLockConfigNotFound{Bucket: "b"}},
+		{objectlayer.ObjectNameInvalid{Bucket: "b", Object: "o"}, minio.ObjectNameInvalid{Bucket: "b", Object: "o"}},
+		{objectlayer.ObjectNameTooLong{Bucket: "b", Object: "o"}, minio.ObjectNameTooLong{Bucket: "b", Object: "o"}},
+		{objectlayer.ObjectNotFound{Bucket: "b", Object: "o"}, minio.ObjectNotFound{Bucket: "b", Object: "o"}},
+		{objectlayer.VersionNotFound{Bucket: "b", Object: "o", VersionID: "v"}, minio.VersionNotFound{Bucket: "b", Object: "o", VersionID: "v"}},
+		{objectlayer.ObjectTooSmall{}, minio.ObjectTooSmall{}},
+		{objectlayer.ObjectTooLarge{}, minio.ObjectTooLarge{}},
+		{objectlayer.InvalidArgument{Bucket: "b", Err: unknown}, minio.InvalidArgument{Bucket: "b", Err: unknown}},
+		{objectlayer.IncompleteBody{Err: unknown}, minio.IncompleteBody{Err: unknown}},
+		{objectlayer.MethodNotAllowed{Bucket: "b", Object: "o"}, minio.MethodNotAllowed{Bucket: "b", Object: "o"}},
+		{objectlayer.PrefixAccessDenied{Bucket: "b", Object: "o"}, minio.PrefixAccessDenied{Bucket: "b", Object: "o"}},
+		{objectlayer.InvalidUploadID{UploadID: "u"}, minio.InvalidUploadID{UploadID: "u"}},
+		{objectlayer.InvalidPart{PartNumber: 1, GotETag: "e"}, minio.InvalidPart{PartNumber: 1, GotETag: "e"}},
+		{objectlayer.PartTooSmall{PartNumber: 1}, minio.PartTooSmall{PartNumber: 1}},
+		{objectlayer.InvalidRange{OffsetBegin: 1, ResourceSize: 2}, minio.InvalidRange{OffsetBegin: 1, ResourceSize: 2}},
+		{objectlayer.NotImplemented{Message: "m"}, minio.NotImplemented{Message: "m"}},
+		{objectlayer.OperationTimedOut{}, minio.OperationTimedOut{}},
+		{objectlayer.PreConditionFailed{}, minio.PreConditionFailed{}},
+		// Other errors, such as ones that implement minio.APIErrorProvider, are returned as they
+		// are.
+		{apierr.CodeInternal, apierr.CodeInternal},
+		{unknown, unknown},
+		{nil, nil},
+	} {
+		layer := minioobjectlayer.New(&fakeLayer{err: tt.err})
+		require.Equal(t, tt.want, layer.DeleteBucket(ctx, "b", false), "%T", tt.err)
+
+		_, errs, err := layer.DeleteObjects(ctx, "b", []minio.ObjectToDelete{{ObjectName: "o"}}, minio.ObjectOptions{})
+		require.NoError(t, err)
+		require.Equal(t, tt.want, errs[0].Error, "%T", tt.err)
+	}
+}
+
+func TestPutObjReader(t *testing.T) {
+	ctx := testcontext.New(t)
+
+	r, err := hash.NewDefaultReader(strings.NewReader("data"), 4, "", "", 4)
+	require.NoError(t, err)
+	fake := &fakeLayer{}
+	_, err = minioobjectlayer.New(fake).PutObject(ctx, "bucket", "object", minio.NewPutObjReader(r), minio.ObjectOptions{})
+	require.NoError(t, err)
+
+	sum := md5.Sum([]byte("data"))
+	require.Equal(t, "data", fake.put)
+	require.Equal(t, hex.EncodeToString(sum[:]), fake.putMD5)
 }

@@ -21,7 +21,6 @@ import (
 
 	"storj.io/gateway/api/internal/fsobjects"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/cmd"
 )
 
 // postObjectLayer is a fakeObjectLayer that stores PutObject calls.
@@ -33,7 +32,7 @@ type postObjectLayer struct {
 	metadata       map[string]string
 }
 
-func (l *postObjectLayer) PutObject(ctx context.Context, bucket, object string, data *cmd.PutObjReader, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
+func (l *postObjectLayer) PutObject(ctx context.Context, bucket, object string, data *objectlayer.PutObjReader, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
 	b, err := io.ReadAll(data)
 	if err != nil {
 		return objectlayer.ObjectInfo{}, err

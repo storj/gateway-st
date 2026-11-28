@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/cmd"
 )
 
 func TestGetObjectReader(t *testing.T) {
@@ -23,7 +22,7 @@ func TestGetObjectReader(t *testing.T) {
 		opts := objectlayer.ObjectOptions{CheckPrecondFn: func(info objectlayer.ObjectInfo) bool { return info.ETag == "etag" }}
 
 		_, err := objectlayer.NewGetObjectReader(strings.NewReader("data"), info, opts, func() { cleanedUp = true })
-		require.ErrorIs(t, err, cmd.PreConditionFailed{})
+		require.ErrorIs(t, err, objectlayer.PreConditionFailed{})
 		assert.True(t, cleanedUp)
 	})
 

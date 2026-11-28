@@ -21,14 +21,13 @@ import (
 	"storj.io/gateway/api"
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/cmd"
 	"storj.io/minio/cmd/logger"
 )
 
 func TestErrorLogsRequestID(t *testing.T) {
 	core, logs := observer.New(zap.ErrorLevel)
 	objectAPI := &fakeObjectLayer{
-		listBuckets: func(context.Context) ([]cmd.BucketInfo, error) {
+		listBuckets: func(context.Context) ([]objectlayer.BucketInfo, error) {
 			return nil, errors.New("unexpected")
 		},
 	}
@@ -56,7 +55,7 @@ func TestClientAbortIsLoggedAtDebug(t *testing.T) {
 	core, logs := observer.New(zap.DebugLevel)
 	objInfo := objectlayer.ObjectInfo{Bucket: "bucket", Name: "key", Size: 10, ETag: "etag"}
 	objectAPI := &fakeObjectLayer{
-		getObjectNInfo: func(_ context.Context, _, _ string, _ *cmd.HTTPRangeSpec, _ http.Header, _ cmd.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
+		getObjectNInfo: func(_ context.Context, _, _ string, _ *objectlayer.HTTPRangeSpec, _ http.Header, _ objectlayer.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
 			return objectlayer.NewGetObjectReader(iotest.ErrReader(context.Canceled), objInfo, opts, func() {})
 		},
 	}
@@ -87,7 +86,7 @@ func TestReqInfoIsShared(t *testing.T) {
 		getBucketLocation: func(ctx context.Context, bucket string) (string, error) {
 			layerReqInfo = logger.GetReqInfo(ctx)
 			layerReqInfo.SetTags("error", "from the layer")
-			return "", cmd.BucketNotFound{Bucket: bucket}
+			return "", objectlayer.BucketNotFound{Bucket: bucket}
 		},
 	}
 	// Middleware that limits PutObject, like edge's concurrency limiter.

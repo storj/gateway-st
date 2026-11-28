@@ -21,9 +21,9 @@
 // Package objectlayer contains the object layer interface that the api package serves requests
 // with, and the types it uses.
 //
-// The types that describe objects, uploads and parts are defined here, so that they can carry what
-// minio's don't. The others are still aliases of storj.io/minio types. minioobjectlayer adapts an
-// ObjectLayer to minio's cmd.ObjectLayer for minio's handlers.
+// The types are defined here, except those of bucket settings, which are still aliases of
+// storj.io/minio types. minioobjectlayer adapts an ObjectLayer to minio's cmd.ObjectLayer for
+// minio's handlers.
 package objectlayer
 
 import (
@@ -31,11 +31,9 @@ import (
 	"net/http"
 	"time"
 
-	"storj.io/minio/cmd"
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
 	"storj.io/minio/pkg/bucket/versioning"
 	"storj.io/minio/pkg/event"
-	"storj.io/minio/pkg/hash"
 	"storj.io/minio/pkg/tags"
 )
 
@@ -96,17 +94,72 @@ type ObjectLayer interface {
 	CompleteMultipartUpload(ctx context.Context, bucket, object, uploadID string, parts []CompletePart, opts ObjectOptions) (ObjectInfo, error)
 }
 
-//nolint:revive // aliases of minio types, which document them
-type (
-	BucketInfo         = cmd.BucketInfo
-	BucketOptions      = cmd.BucketOptions
-	ObjectToDelete     = cmd.ObjectToDelete
-	DeletedObject      = cmd.DeletedObject
-	DeleteObjectsError = cmd.DeleteObjectsError
-	HTTPRangeSpec      = cmd.HTTPRangeSpec
-	LockType           = cmd.LockType
-	PutObjReader       = cmd.PutObjReader
-)
+// BucketInfo describes a bucket.
+type BucketInfo struct {
+	Name    string
+	Created time.Time
+}
+
+// BucketOptions are the options of a bucket that MakeBucketWithLocation creates.
+type BucketOptions struct {
+	// Location is the bucket's location, or "" for the default location.
+	Location string
+	// LockEnabled is whether the bucket has object lock, which enables versioning.
+	LockEnabled bool
+}
+
+// ObjectToDelete is an object or version that DeleteObjects deletes.
+type ObjectToDelete struct {
+	ObjectName string
+	VersionID  string
+}
+
+// DeletedObject is an object or version that DeleteObjects deleted.
+type DeletedObject struct {
+	// DeleteMarker is whether the deletion created a delete marker, or deleted one.
+	DeleteMarker          bool
+	DeleteMarkerVersionID string
+	ObjectName            string
+	VersionID             string
+}
+
+// DeleteObjectsError is an object or version that DeleteObjects failed to delete.
+type DeleteObjectsError struct {
+	ObjectName string
+	VersionID  string
+	Error      error
+}
+
+// HTTPRangeSpec is the range of an object to read.
+type HTTPRangeSpec struct {
+	// IsSuffixLength is whether the range is the last -Start bytes of the object.
+	IsSuffixLength bool
+	// Start and End are the offsets of the first and last bytes, and End is -1 for the rest of the
+	// object.
+	Start, End int64
+}
+
+// OffsetLength returns the offset and length of the bytes that rs selects of an object of the given
+// size, which is the entire object for a nil rs, and false for a range that starts after the end
+// of the object.
+func (rs *HTTPRangeSpec) OffsetLength(size int64) (offset, length int64, ok bool) {
+	switch {
+	case rs == nil:
+		return 0, size, true
+	case rs.IsSuffixLength:
+		length = min(-rs.Start, size)
+		return size - length, length, true
+	case rs.Start >= size:
+		return 0, 0, false
+	case rs.End > -1:
+		return rs.Start, min(rs.End, size-1) - rs.Start + 1, true
+	default:
+		return rs.Start, size - rs.Start, true
+	}
+}
+
+// LockType is the kind of lock that GetObjectNInfo takes, which the object layers ignore.
+type LockType int
 
 //nolint:revive // aliases of minio types, which document them
 type (
@@ -138,16 +191,6 @@ type License struct {
 	Key       []byte
 }
 
-// MaxObjectKeyLength is the longest object key in bytes that the object layers write, like S3:
-// miniogw refuses longer keys on PutObject, the destination of CopyObject, CreateMultipartUpload and
-// UploadPartCopy, and fsobjects on its writes.
-//
-// Unlike S3, it isn't enforced on reads and deletes, such as GetObject, HeadObject, DeleteObject and
-// DeleteObjects. The satellite limits the encrypted key instead, which is longer than the key by an
-// amount that depends on its path components, so objects with longer keys written through uplink
-// may exist and must stay readable and deletable.
-const MaxObjectKeyLength = 1024
-
 // The versioning states of a bucket, and the retention modes and legal hold statuses of an object.
 const (
 	VersioningEnabled   = versioning.Enabled
@@ -158,31 +201,12 @@ const (
 	LegalHoldOff        = objectlock.LegalHoldOff
 )
 
-//nolint:revive // aliases of minio types, which document them
-type (
-	BucketNameInvalid              = cmd.BucketNameInvalid
-	BucketNotFound                 = cmd.BucketNotFound
-	BucketAlreadyExists            = cmd.BucketAlreadyExists
-	BucketNotEmpty                 = cmd.BucketNotEmpty
-	BucketTaggingNotFound          = cmd.BucketTaggingNotFound
-	BucketObjectLockConfigNotFound = cmd.BucketObjectLockConfigNotFound
-	ObjectNameInvalid              = cmd.ObjectNameInvalid
-	ObjectNameTooLong              = cmd.ObjectNameTooLong
-	ObjectNotFound                 = cmd.ObjectNotFound
-	VersionNotFound                = cmd.VersionNotFound
-	ObjectTooSmall                 = cmd.ObjectTooSmall
-	ObjectTooLarge                 = cmd.ObjectTooLarge
-	InvalidUploadID                = cmd.InvalidUploadID
-	InvalidPart                    = cmd.InvalidPart
-	PartTooSmall                   = cmd.PartTooSmall
-	InvalidRange                   = cmd.InvalidRange
-	InvalidArgument                = cmd.InvalidArgument
-	IncompleteBody                 = cmd.IncompleteBody
-	NotImplemented                 = cmd.NotImplemented
-	MethodNotAllowed               = cmd.MethodNotAllowed
-	PrefixAccessDenied             = cmd.PrefixAccessDenied
-	OperationTimedOut              = cmd.OperationTimedOut
-)
-
-// NewPutObjReader returns a PutObjReader that reads from r.
-func NewPutObjReader(r hash.Reader) *PutObjReader { return cmd.NewPutObjReader(r) }
+// MaxObjectKeyLength is the longest object key in bytes that the object layers write, like S3:
+// miniogw refuses longer keys on PutObject, the destination of CopyObject, CreateMultipartUpload and
+// UploadPartCopy, and fsobjects on its writes.
+//
+// Unlike S3, it isn't enforced on reads and deletes, such as GetObject, HeadObject, DeleteObject and
+// DeleteObjects. The satellite limits the encrypted key instead, which is longer than the key by an
+// amount that depends on its path components, so objects with longer keys written through uplink
+// may exist and must stay readable and deletable.
+const MaxObjectKeyLength = 1024

@@ -22,7 +22,6 @@ import (
 	"storj.io/eventkit"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/gateway/miniogw/internal/streamidpb"
-	minio "storj.io/minio/cmd"
 	"storj.io/minio/cmd/config/storageclass"
 	xhttp "storj.io/minio/cmd/http"
 	"storj.io/picobuf"
@@ -40,7 +39,7 @@ func (layer *gatewayLayer) ListMultipartUploads(ctx context.Context, bucket, pre
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return objectlayer.ListMultipartsInfo{}, minio.BucketNameInvalid{Bucket: bucket}
+		return objectlayer.ListMultipartsInfo{}, objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -49,7 +48,7 @@ func (layer *gatewayLayer) ListMultipartUploads(ctx context.Context, bucket, pre
 	}
 
 	if delimiter != "" && delimiter != "/" {
-		return objectlayer.ListMultipartsInfo{}, minio.NotImplemented{Message: fmt.Sprintf("Unsupported delimiter: %q", delimiter)}
+		return objectlayer.ListMultipartsInfo{}, objectlayer.NotImplemented{Message: fmt.Sprintf("Unsupported delimiter: %q", delimiter)}
 	}
 
 	recursive := delimiter == ""
@@ -160,15 +159,15 @@ func (layer *gatewayLayer) NewMultipartUpload(ctx context.Context, bucket, objec
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return objectlayer.NewMultipartUploadResult{}, minio.BucketNameInvalid{Bucket: bucket}
+		return objectlayer.NewMultipartUploadResult{}, objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	if len(object) > memory.KiB.Int() { // https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-keys.html
-		return objectlayer.NewMultipartUploadResult{}, minio.ObjectNameTooLong{Bucket: bucket, Object: object}
+		return objectlayer.NewMultipartUploadResult{}, objectlayer.ObjectNameTooLong{Bucket: bucket, Object: object}
 	}
 
 	if storageClass, ok := opts.UserDefined[xhttp.AmzStorageClass]; ok && storageClass != storageclass.STANDARD {
-		return objectlayer.NewMultipartUploadResult{}, minio.NotImplemented{Message: "NewMultipartUpload (storage class)"}
+		return objectlayer.NewMultipartUploadResult{}, objectlayer.NotImplemented{Message: "NewMultipartUpload (storage class)"}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -227,15 +226,15 @@ func (layer *gatewayLayer) NewMultipartUpload(ctx context.Context, bucket, objec
 	return objectlayer.NewMultipartUploadResult{UploadID: info.UploadID, Checksum: upload}, nil
 }
 
-func (layer *gatewayLayer) PutObjectPart(ctx context.Context, bucket, object, uploadID string, partID int, data *minio.PutObjReader, opts objectlayer.ObjectOptions) (info objectlayer.PartInfo, err error) {
+func (layer *gatewayLayer) PutObjectPart(ctx context.Context, bucket, object, uploadID string, partID int, data *objectlayer.PutObjReader, opts objectlayer.ObjectOptions) (info objectlayer.PartInfo, err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return objectlayer.PartInfo{}, minio.BucketNameInvalid{Bucket: bucket}
+		return objectlayer.PartInfo{}, objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	if partID < 1 || int64(partID) > math.MaxUint32 {
-		return objectlayer.PartInfo{}, minio.InvalidArgument{
+		return objectlayer.PartInfo{}, objectlayer.InvalidArgument{
 			Bucket: bucket,
 			Object: object,
 			Err:    errs.New("partID is out of range."),
@@ -332,7 +331,7 @@ func (layer *gatewayLayer) ListObjectParts(ctx context.Context, bucket, object, 
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return objectlayer.ListPartsInfo{}, minio.BucketNameInvalid{Bucket: bucket}
+		return objectlayer.ListPartsInfo{}, objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -422,7 +421,7 @@ func (layer *gatewayLayer) AbortMultipartUpload(ctx context.Context, bucket, obj
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return minio.BucketNameInvalid{Bucket: bucket}
+		return objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -438,7 +437,7 @@ func (layer *gatewayLayer) AbortMultipartUpload(ctx context.Context, bucket, obj
 	if err != nil {
 		// AWS S3 returns NoSuchUpload for an upload that doesn't exist.
 		if errors.Is(err, uplink.ErrObjectNotFound) {
-			return minio.InvalidUploadID{Bucket: bucket, Object: object, UploadID: uploadID}
+			return objectlayer.InvalidUploadID{Bucket: bucket, Object: object, UploadID: uploadID}
 		}
 		return convertMultipartError(err, bucket, object, uploadID)
 	}
@@ -449,7 +448,7 @@ func (layer *gatewayLayer) CompleteMultipartUpload(ctx context.Context, bucket, 
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return objectlayer.ObjectInfo{}, minio.BucketNameInvalid{Bucket: bucket}
+		return objectlayer.ObjectInfo{}, objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -471,7 +470,7 @@ func (layer *gatewayLayer) CompleteMultipartUpload(ctx context.Context, bucket, 
 	userData, err := versioned.GetUploadMetadata(ctx, project, bucket, object, uploadID)
 	if err != nil {
 		if errors.Is(err, uplink.ErrObjectNotFound) {
-			return objectlayer.ObjectInfo{}, minio.InvalidUploadID{Bucket: bucket, Object: object, UploadID: uploadID}
+			return objectlayer.ObjectInfo{}, objectlayer.InvalidUploadID{Bucket: bucket, Object: object, UploadID: uploadID}
 		}
 		return objectlayer.ObjectInfo{}, convertMultipartError(err, bucket, object, uploadID)
 	}
@@ -485,7 +484,7 @@ func (layer *gatewayLayer) CompleteMultipartUpload(ctx context.Context, bucket, 
 		storedChecksums = append(storedChecksums, objectlayer.PartChecksum{Value: string(part.Checksum), Size: part.Size})
 		// Are we listing past what we received?
 		if idx >= len(uploadedParts) {
-			return objectlayer.ObjectInfo{}, minio.InvalidPart{
+			return objectlayer.ObjectInfo{}, objectlayer.InvalidPart{
 				PartNumber: int(part.PartNumber),
 				ExpETag:    string(part.ETag),
 				GotETag:    "",
@@ -494,7 +493,7 @@ func (layer *gatewayLayer) CompleteMultipartUpload(ctx context.Context, bucket, 
 		// Is size okay for everything except the last part?
 		if idx != len(uploadedParts)-1 {
 			if part.Size < layer.compatibilityConfig.MinPartSize {
-				return objectlayer.ObjectInfo{}, minio.PartTooSmall{
+				return objectlayer.ObjectInfo{}, objectlayer.PartTooSmall{
 					PartSize:   part.Size,
 					PartNumber: int(part.PartNumber),
 					PartETag:   string(part.ETag),
@@ -503,7 +502,7 @@ func (layer *gatewayLayer) CompleteMultipartUpload(ctx context.Context, bucket, 
 		}
 		// Do we agree on the part number?
 		if uploadedParts[idx].PartNumber != int(part.PartNumber) {
-			return objectlayer.ObjectInfo{}, minio.InvalidPart{
+			return objectlayer.ObjectInfo{}, objectlayer.InvalidPart{
 				PartNumber: uploadedParts[idx].PartNumber,
 				ExpETag:    "",
 				GotETag:    uploadedParts[idx].ETag,
@@ -511,7 +510,7 @@ func (layer *gatewayLayer) CompleteMultipartUpload(ctx context.Context, bucket, 
 		}
 		// Do we agree on ETag?
 		if uploadedParts[idx].ETag != string(part.ETag) {
-			return objectlayer.ObjectInfo{}, minio.InvalidPart{
+			return objectlayer.ObjectInfo{}, objectlayer.InvalidPart{
 				PartNumber: int(part.PartNumber),
 				ExpETag:    string(part.ETag),
 				GotETag:    uploadedParts[idx].ETag,
@@ -523,7 +522,7 @@ func (layer *gatewayLayer) CompleteMultipartUpload(ctx context.Context, bucket, 
 	}
 
 	if len(uploadedParts) > idx { // We didn't list enough
-		return objectlayer.ObjectInfo{}, minio.InvalidPart{
+		return objectlayer.ObjectInfo{}, objectlayer.InvalidPart{
 			PartNumber: uploadedParts[idx].PartNumber, // Condition guarantees safe access
 			ExpETag:    "",                            // We expected nothing
 			GotETag:    uploadedParts[idx].ETag,
@@ -592,7 +591,7 @@ func checkUploadID(ctx context.Context, bucket, object, uploadID string) (*strea
 	if object == "" || uploadID == "" {
 		return nil, nil
 	}
-	invalid := minio.InvalidUploadID{Bucket: bucket, Object: object, UploadID: uploadID}
+	invalid := objectlayer.InvalidUploadID{Bucket: bucket, Object: object, UploadID: uploadID}
 
 	id, ok := parseUploadID(uploadID)
 	if !ok || string(id.Bucket) != bucket {
@@ -632,7 +631,7 @@ func parseUploadID(uploadID string) (id *streamidpb.StreamID, ok bool) {
 
 func convertMultipartError(err error, bucket, object, uploadID string) error {
 	if errors.Is(err, uplink.ErrUploadIDInvalid) {
-		return minio.InvalidUploadID{Bucket: bucket, Object: object, UploadID: uploadID}
+		return objectlayer.InvalidUploadID{Bucket: bucket, Object: object, UploadID: uploadID}
 	}
 
 	return ConvertError(err, bucket, object)

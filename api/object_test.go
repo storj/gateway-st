@@ -28,7 +28,6 @@ import (
 	"storj.io/gateway/api"
 	"storj.io/gateway/api/internal/fsobjects"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/cmd"
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
 )
 
@@ -92,7 +91,7 @@ func TestGetEmptyObjectSuffixRange(t *testing.T) {
 	}
 	objectAPI := singleObjectLayer(objInfo, "")
 	// Like the real object layer, don't check the range against the object size.
-	objectAPI.getObjectNInfo = func(_ context.Context, _, _ string, _ *cmd.HTTPRangeSpec, _ http.Header, _ cmd.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
+	objectAPI.getObjectNInfo = func(_ context.Context, _, _ string, _ *objectlayer.HTTPRangeSpec, _ http.Header, _ objectlayer.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
 		return objectlayer.NewGetObjectReader(strings.NewReader(""), objInfo, opts, func() {})
 	}
 
@@ -112,7 +111,7 @@ func TestGetEmptyObjectSuffixRange(t *testing.T) {
 func TestGetObjectFirstReadClientAbort(t *testing.T) {
 	objInfo := objectlayer.ObjectInfo{Bucket: "bucket", Name: "key", Size: 10, ETag: "etag"}
 	objectAPI := &fakeObjectLayer{
-		getObjectNInfo: func(_ context.Context, _, _ string, _ *cmd.HTTPRangeSpec, _ http.Header, _ cmd.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
+		getObjectNInfo: func(_ context.Context, _, _ string, _ *objectlayer.HTTPRangeSpec, _ http.Header, _ objectlayer.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
 			return objectlayer.NewGetObjectReader(iotest.ErrReader(context.Canceled), objInfo, opts, func() {})
 		},
 	}
@@ -320,9 +319,9 @@ func TestGetAndHeadObjectLikeS3(t *testing.T) {
 
 	// A missing version is reported as such, even when the key doesn't exist.
 	missing := &fakeObjectLayer{getObjectInfo: func(_ context.Context, bucket, object string, _ objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
-		return objectlayer.ObjectInfo{}, cmd.ObjectNotFound{Bucket: bucket, Object: object}
+		return objectlayer.ObjectInfo{}, objectlayer.ObjectNotFound{Bucket: bucket, Object: object}
 	}}
-	missing.getObjectNInfo = func(ctx context.Context, bucket, object string, _ *cmd.HTTPRangeSpec, _ http.Header, _ cmd.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
+	missing.getObjectNInfo = func(ctx context.Context, bucket, object string, _ *objectlayer.HTTPRangeSpec, _ http.Header, _ objectlayer.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
 		_, err := missing.getObjectInfo(ctx, bucket, object, opts)
 		return nil, err
 	}
@@ -374,8 +373,8 @@ func TestCopyObjectLikeS3(t *testing.T) {
 		status int
 		code   string
 	}{
-		{cmd.ObjectNotFound{Bucket: "bucket", Object: "src"}, http.StatusNotFound, "NoSuchVersion"},
-		{cmd.MethodNotAllowed{Bucket: "bucket", Object: "src"}, http.StatusBadRequest, "InvalidRequest"},
+		{objectlayer.ObjectNotFound{Bucket: "bucket", Object: "src"}, http.StatusNotFound, "NoSuchVersion"},
+		{objectlayer.MethodNotAllowed{Bucket: "bucket", Object: "src"}, http.StatusBadRequest, "InvalidRequest"},
 	} {
 		objectAPI := &fakeObjectLayer{getObjectInfo: func(context.Context, string, string, objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
 			return objectlayer.ObjectInfo{}, tt.err
@@ -700,7 +699,7 @@ type putObjectLayer struct {
 	*fakeObjectLayer
 }
 
-func (putObjectLayer) PutObject(_ context.Context, bucket, object string, _ *cmd.PutObjReader, _ objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
+func (putObjectLayer) PutObject(_ context.Context, bucket, object string, _ *objectlayer.PutObjReader, _ objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
 	return objectlayer.ObjectInfo{Bucket: bucket, Name: object, ETag: "etag", VersionID: "version"}, nil
 }
 
@@ -838,7 +837,7 @@ type retentionObjectLayer struct {
 	retention *objectlock.ObjectRetention
 }
 
-func (l *retentionObjectLayer) PutObject(_ context.Context, bucket, object string, _ *cmd.PutObjReader, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
+func (l *retentionObjectLayer) PutObject(_ context.Context, bucket, object string, _ *objectlayer.PutObjReader, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
 	l.retention = opts.Retention
 	return objectlayer.ObjectInfo{Bucket: bucket, Name: object}, nil
 }
@@ -1230,10 +1229,10 @@ func TestReadDeleteMarkerVersion(t *testing.T) {
 	const versionID = "00000000000000000000000000000001"
 	objectAPI := &fakeObjectLayer{
 		getObjectInfo: func(_ context.Context, bucket, object string, _ objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
-			return objectlayer.ObjectInfo{}, cmd.MethodNotAllowed{Bucket: bucket, Object: object}
+			return objectlayer.ObjectInfo{}, objectlayer.MethodNotAllowed{Bucket: bucket, Object: object}
 		},
-		getObjectNInfo: func(_ context.Context, bucket, object string, _ *cmd.HTTPRangeSpec, _ http.Header, _ cmd.LockType, _ objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
-			return nil, cmd.MethodNotAllowed{Bucket: bucket, Object: object}
+		getObjectNInfo: func(_ context.Context, bucket, object string, _ *objectlayer.HTTPRangeSpec, _ http.Header, _ objectlayer.LockType, _ objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
+			return nil, objectlayer.MethodNotAllowed{Bucket: bucket, Object: object}
 		},
 	}
 

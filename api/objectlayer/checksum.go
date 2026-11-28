@@ -16,7 +16,7 @@ import (
 	"strconv"
 	"strings"
 
-	"storj.io/minio/pkg/hash"
+	"github.com/amwolff/awsig"
 )
 
 // ChecksumAlgorithm is the algorithm of an object's checksum.
@@ -131,12 +131,12 @@ func (c *PutChecksum) Checksum() (Checksum, error) {
 		return Checksum{Algorithm: c.algorithm, Value: base64.StdEncoding.EncodeToString(c.hash.Sum(nil))}, nil
 	}
 
-	hashAlgorithm, ok := map[ChecksumAlgorithm]hash.Algorithm{
-		ChecksumAlgorithmCRC32:     hash.AlgorithmCRC32,
-		ChecksumAlgorithmCRC32C:    hash.AlgorithmCRC32C,
-		ChecksumAlgorithmCRC64NVME: hash.AlgorithmCRC64NVME,
-		ChecksumAlgorithmSHA1:      hash.AlgorithmSHA1,
-		ChecksumAlgorithmSHA256:    hash.AlgorithmSHA256,
+	awsigAlgorithm, ok := map[ChecksumAlgorithm]awsig.ChecksumAlgorithm{
+		ChecksumAlgorithmCRC32:     awsig.AlgorithmCRC32,
+		ChecksumAlgorithmCRC32C:    awsig.AlgorithmCRC32C,
+		ChecksumAlgorithmCRC64NVME: awsig.AlgorithmCRC64NVME,
+		ChecksumAlgorithmSHA1:      awsig.AlgorithmSHA1,
+		ChecksumAlgorithmSHA256:    awsig.AlgorithmSHA256,
 	}[c.algorithm]
 	if !ok {
 		return Checksum{}, fmt.Errorf("objectlayer: no checksum algorithm %d", c.algorithm)
@@ -145,7 +145,7 @@ func (c *PutChecksum) Checksum() (Checksum, error) {
 	if err != nil {
 		return Checksum{}, err
 	}
-	sum, ok := checksums[hashAlgorithm]
+	sum, ok := checksums[awsigAlgorithm]
 	if !ok {
 		return Checksum{}, fmt.Errorf("objectlayer: the data didn't compute a %s checksum", c.algorithm)
 	}

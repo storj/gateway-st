@@ -21,11 +21,13 @@
 package objectlayer
 
 import (
+	"crypto/md5"
+	"encoding/hex"
 	"io"
+	"regexp"
+	"strconv"
 	"sync"
 	"time"
-
-	"storj.io/minio/cmd"
 )
 
 // ObjectInfo describes an object, a version of one, or a delete marker.
@@ -189,11 +191,11 @@ type GetObjectReader struct {
 
 // NewGetObjectReader returns a GetObjectReader of the object described by info that reads from r.
 // cleanup is called when the reader is closed. If opts.CheckPrecondFn reports a failed
-// precondition, cleanup is called and cmd.PreConditionFailed is returned.
+// precondition, cleanup is called and PreConditionFailed is returned.
 func NewGetObjectReader(r io.Reader, info ObjectInfo, opts ObjectOptions, cleanup func()) (*GetObjectReader, error) {
 	if opts.CheckPrecondFn != nil && opts.CheckPrecondFn(info) {
 		cleanup()
-		return nil, cmd.PreConditionFailed{}
+		return nil, PreConditionFailed{}
 	}
 	return &GetObjectReader{ObjInfo: info, reader: r, cleanups: []func(){cleanup}}, nil
 }
@@ -312,11 +314,20 @@ type CompletePart struct {
 	Checksum Checksum
 }
 
-// MultipartETag returns the ETag of an object completed from parts.
+// etagQuotes matches the quotes around an ETag.
+var etagQuotes = regexp.MustCompile(`"*?([^"]*?)"*?$`)
+
+// MultipartETag returns the ETag of an object completed from parts: the MD5 of the parts' MD5s,
+// followed by the number of parts. A part whose ETag isn't an MD5 contributes its ETag instead.
 func MultipartETag(parts []CompletePart) string {
-	minioParts := make([]cmd.CompletePart, len(parts))
-	for i, part := range parts {
-		minioParts[i] = cmd.CompletePart{PartNumber: part.PartNumber, ETag: part.ETag}
+	var md5s []byte
+	for _, part := range parts {
+		if sum, err := hex.DecodeString(etagQuotes.ReplaceAllString(part.ETag, "$1")); err == nil {
+			md5s = append(md5s, sum...)
+		} else {
+			md5s = append(md5s, part.ETag...)
+		}
 	}
-	return cmd.ComputeCompleteMultipartMD5(minioParts)
+	sum := md5.Sum(md5s)
+	return hex.EncodeToString(sum[:]) + "-" + strconv.Itoa(len(parts))
 }

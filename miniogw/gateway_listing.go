@@ -20,7 +20,6 @@ import (
 	"storj.io/common/storj"
 	"storj.io/eventkit"
 	"storj.io/gateway/api/objectlayer"
-	minio "storj.io/minio/cmd"
 	"storj.io/uplink"
 	"storj.io/uplink/private/access"
 	versioned "storj.io/uplink/private/object"
@@ -29,7 +28,7 @@ import (
 // ErrTooManyItemsToList indicates that ListObjects/ListObjectsV2 failed
 // because of too many items to list for gateway-side filtering using an
 // arbitrary delimiter and/or prefix.
-var ErrTooManyItemsToList = minio.NotImplemented{
+var ErrTooManyItemsToList = objectlayer.NotImplemented{
 	Message: "ListObjects(V2): listing too many items for gateway-side filtering using arbitrary delimiter/prefix",
 }
 
@@ -598,7 +597,7 @@ func (layer *gatewayLayer) ListObjects(ctx context.Context, bucket, prefix, mark
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return objectlayer.ListObjectsInfo{}, minio.BucketNameInvalid{Bucket: bucket}
+		return objectlayer.ListObjectsInfo{}, objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -624,7 +623,7 @@ func (layer *gatewayLayer) ListObjectsV2(ctx context.Context, bucket, prefix, co
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return objectlayer.ListObjectsV2Info{}, minio.BucketNameInvalid{Bucket: bucket}
+		return objectlayer.ListObjectsV2Info{}, objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	project, err := projectFromContext(ctx)
@@ -642,7 +641,7 @@ func (layer *gatewayLayer) ListObjectVersions(ctx context.Context, bucket, prefi
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucket); err != nil {
-		return objectlayer.ListObjectVersionsInfo{}, minio.BucketNameInvalid{Bucket: bucket}
+		return objectlayer.ListObjectVersionsInfo{}, objectlayer.BucketNameInvalid{Bucket: bucket}
 	}
 
 	if len(marker) == 0 && len(versionMarker) != 0 {
@@ -650,7 +649,7 @@ func (layer *gatewayLayer) ListObjectVersions(ctx context.Context, bucket, prefi
 	}
 
 	if delimiter != "" && delimiter != "/" {
-		return objectlayer.ListObjectVersionsInfo{}, minio.NotImplemented{Message: fmt.Sprintf("Unsupported delimiter: %q", delimiter)}
+		return objectlayer.ListObjectVersionsInfo{}, objectlayer.NotImplemented{Message: fmt.Sprintf("Unsupported delimiter: %q", delimiter)}
 	}
 
 	project, err := projectFromContext(ctx)

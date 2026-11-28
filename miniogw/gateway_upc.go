@@ -22,7 +22,6 @@ import (
 	"storj.io/common/uuid"
 	"storj.io/eventkit"
 	"storj.io/gateway/api/objectlayer"
-	minio "storj.io/minio/cmd"
 	"storj.io/uplink"
 	"storj.io/uplink/private/bucket"
 	versioned "storj.io/uplink/private/object"
@@ -39,43 +38,43 @@ func (layer *gatewayLayer) CopyObjectPart(
 	// input validation
 
 	if !layer.compatibilityConfig.UploadPartCopy.Enable {
-		return objectlayer.PartInfo{}, minio.NotImplemented{Message: "UploadPartCopy"}
+		return objectlayer.PartInfo{}, objectlayer.NotImplemented{Message: "UploadPartCopy"}
 	}
 
 	if err = ValidateBucket(ctx, srcBucket); err != nil {
-		return objectlayer.PartInfo{}, minio.BucketNameInvalid{
+		return objectlayer.PartInfo{}, objectlayer.BucketNameInvalid{
 			Bucket:    srcBucket,
 			Object:    srcObject,
 			VersionID: srcOpts.VersionID,
 		}
 	}
 	if err = ValidateBucket(ctx, destBucket); err != nil {
-		return objectlayer.PartInfo{}, minio.BucketNameInvalid{
+		return objectlayer.PartInfo{}, objectlayer.BucketNameInvalid{
 			Bucket: destBucket,
 			Object: destObject,
 		}
 	}
 
 	if l := len(srcObject); l == 0 {
-		return objectlayer.PartInfo{}, minio.ObjectNameInvalid{
+		return objectlayer.PartInfo{}, objectlayer.ObjectNameInvalid{
 			Bucket:    srcBucket,
 			Object:    srcObject,
 			VersionID: srcOpts.VersionID,
 		}
 	} else if l > memory.KiB.Int() {
-		return objectlayer.PartInfo{}, minio.ObjectNameTooLong{
+		return objectlayer.PartInfo{}, objectlayer.ObjectNameTooLong{
 			Bucket:    srcBucket,
 			Object:    srcObject,
 			VersionID: srcOpts.VersionID,
 		}
 	}
 	if l := len(destObject); l == 0 {
-		return objectlayer.PartInfo{}, minio.ObjectNameInvalid{
+		return objectlayer.PartInfo{}, objectlayer.ObjectNameInvalid{
 			Bucket: destBucket,
 			Object: destObject,
 		}
 	} else if l > memory.KiB.Int() {
-		return objectlayer.PartInfo{}, minio.ObjectNameTooLong{
+		return objectlayer.PartInfo{}, objectlayer.ObjectNameTooLong{
 			Bucket: destBucket,
 			Object: destObject,
 		}
@@ -87,7 +86,7 @@ func (layer *gatewayLayer) CopyObjectPart(
 	}
 
 	if partID < 1 || partID > 10000 {
-		return objectlayer.PartInfo{}, minio.InvalidArgument{
+		return objectlayer.PartInfo{}, objectlayer.InvalidArgument{
 			Bucket: destBucket,
 			Object: destObject,
 			Err:    errs.New("part number must be an integer between 1 and 10000, inclusive"),
@@ -125,7 +124,7 @@ func (layer *gatewayLayer) CopyObjectPart(
 	if err != nil {
 		return objectlayer.PartInfo{}, ConvertError(err, srcBucket, srcObject)
 	} else if !enabled {
-		return objectlayer.PartInfo{}, minio.NotImplemented{Message: "UploadPartCopy: not enabled for this project or location"}
+		return objectlayer.PartInfo{}, objectlayer.NotImplemented{Message: "UploadPartCopy: not enabled for this project or location"}
 	}
 
 	// work

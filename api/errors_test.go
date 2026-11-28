@@ -20,7 +20,6 @@ import (
 	"storj.io/gateway/api"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/gateway/miniogw"
-	"storj.io/minio/cmd"
 )
 
 func TestStorageErrorTranslation(t *testing.T) {
@@ -30,28 +29,28 @@ func TestStorageErrorTranslation(t *testing.T) {
 		code   string
 		status int
 	}{
-		{cmd.BucketNameInvalid{}, "InvalidBucketName", http.StatusBadRequest},
-		{cmd.BucketNotFound{}, "NoSuchBucket", http.StatusNotFound},
-		{cmd.BucketNotEmpty{}, "BucketNotEmpty", http.StatusConflict},
-		{cmd.BucketAlreadyExists{}, "BucketAlreadyExists", http.StatusConflict},
-		{cmd.BucketTaggingNotFound{}, "NoSuchTagSet", http.StatusNotFound},
-		{cmd.BucketObjectLockConfigNotFound{}, "ObjectLockConfigurationNotFoundError", http.StatusNotFound},
-		{cmd.ObjectNotFound{}, "NoSuchKey", http.StatusNotFound},
-		{cmd.VersionNotFound{}, "NoSuchVersion", http.StatusNotFound},
-		{cmd.ObjectNameInvalid{}, "InvalidArgument", http.StatusBadRequest},
-		{cmd.ObjectNameTooLong{}, "KeyTooLongError", http.StatusBadRequest},
-		{cmd.ObjectTooLarge{}, "EntityTooLarge", http.StatusBadRequest},
-		{cmd.ObjectTooSmall{}, "EntityTooSmall", http.StatusBadRequest},
-		{cmd.PartTooSmall{}, "EntityTooSmall", http.StatusBadRequest},
-		{cmd.PrefixAccessDenied{}, "AccessDenied", http.StatusForbidden},
-		{cmd.MethodNotAllowed{}, "MethodNotAllowed", http.StatusMethodNotAllowed},
-		{cmd.IncompleteBody{}, "IncompleteBody", http.StatusBadRequest},
-		{cmd.NotImplemented{}, "NotImplemented", http.StatusNotImplemented},
-		{cmd.OperationTimedOut{}, "RequestTimeout", http.StatusServiceUnavailable},
-		{cmd.InvalidUploadID{}, "NoSuchUpload", http.StatusNotFound},
-		{cmd.InvalidPart{}, "InvalidPart", http.StatusBadRequest},
-		{cmd.InvalidRange{}, "InvalidRange", http.StatusRequestedRangeNotSatisfiable},
-		{cmd.InvalidArgument{}, "InvalidArgument", http.StatusBadRequest},
+		{objectlayer.BucketNameInvalid{}, "InvalidBucketName", http.StatusBadRequest},
+		{objectlayer.BucketNotFound{}, "NoSuchBucket", http.StatusNotFound},
+		{objectlayer.BucketNotEmpty{}, "BucketNotEmpty", http.StatusConflict},
+		{objectlayer.BucketAlreadyExists{}, "BucketAlreadyExists", http.StatusConflict},
+		{objectlayer.BucketTaggingNotFound{}, "NoSuchTagSet", http.StatusNotFound},
+		{objectlayer.BucketObjectLockConfigNotFound{}, "ObjectLockConfigurationNotFoundError", http.StatusNotFound},
+		{objectlayer.ObjectNotFound{}, "NoSuchKey", http.StatusNotFound},
+		{objectlayer.VersionNotFound{}, "NoSuchVersion", http.StatusNotFound},
+		{objectlayer.ObjectNameInvalid{}, "InvalidArgument", http.StatusBadRequest},
+		{objectlayer.ObjectNameTooLong{}, "KeyTooLongError", http.StatusBadRequest},
+		{objectlayer.ObjectTooLarge{}, "EntityTooLarge", http.StatusBadRequest},
+		{objectlayer.ObjectTooSmall{}, "EntityTooSmall", http.StatusBadRequest},
+		{objectlayer.PartTooSmall{}, "EntityTooSmall", http.StatusBadRequest},
+		{objectlayer.PrefixAccessDenied{}, "AccessDenied", http.StatusForbidden},
+		{objectlayer.MethodNotAllowed{}, "MethodNotAllowed", http.StatusMethodNotAllowed},
+		{objectlayer.IncompleteBody{}, "IncompleteBody", http.StatusBadRequest},
+		{objectlayer.NotImplemented{}, "NotImplemented", http.StatusNotImplemented},
+		{objectlayer.OperationTimedOut{}, "RequestTimeout", http.StatusServiceUnavailable},
+		{objectlayer.InvalidUploadID{}, "NoSuchUpload", http.StatusNotFound},
+		{objectlayer.InvalidPart{}, "InvalidPart", http.StatusBadRequest},
+		{objectlayer.InvalidRange{}, "InvalidRange", http.StatusRequestedRangeNotSatisfiable},
+		{objectlayer.InvalidArgument{}, "InvalidArgument", http.StatusBadRequest},
 		// Satellite or storage node requests that were canceled or timed out.
 		{context.Canceled, "RequestTimeout", http.StatusServiceUnavailable},
 		{context.DeadlineExceeded, "RequestTimeout", http.StatusServiceUnavailable},
@@ -72,7 +71,7 @@ func TestClientDisconnected(t *testing.T) {
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
 		ctx, cancel := context.WithCancel(t.Context())
 		objectAPI := &fakeObjectLayer{
-			getObjectNInfo: func(ctx context.Context, _, _ string, _ *cmd.HTTPRangeSpec, _ http.Header, _ cmd.LockType, _ objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
+			getObjectNInfo: func(ctx context.Context, _, _ string, _ *objectlayer.HTTPRangeSpec, _ http.Header, _ objectlayer.LockType, _ objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error) {
 				cancel()
 				return nil, ctx.Err()
 			},
@@ -103,7 +102,7 @@ func TestSlowDownRetryAfter(t *testing.T) {
 		{6 * time.Second, miniogw.ErrSlowDown, "6"},
 		{1500 * time.Millisecond, miniogw.ErrSlowDown, "2"},
 		{0, miniogw.ErrSlowDown, ""},
-		{6 * time.Second, cmd.ObjectNotFound{}, ""},
+		{6 * time.Second, objectlayer.ObjectNotFound{}, ""},
 	} {
 		router := mux.NewRouter()
 		api.New(&fakeObjectLayer{err: tt.err}, testCredentialsProvider{}, api.Config{SlowDownRetryAfter: tt.retryAfter}).RegisterHandlers(router)
@@ -122,8 +121,8 @@ func TestSlowDownRetryAfter(t *testing.T) {
 
 func TestDeleteObjectsPerKeyStorageError(t *testing.T) {
 	objectAPI := &fakeObjectLayer{
-		deleteObjects: func(context.Context, string, []cmd.ObjectToDelete, objectlayer.ObjectOptions) ([]cmd.DeletedObject, []cmd.DeleteObjectsError, error) {
-			return nil, []cmd.DeleteObjectsError{{ObjectName: "key", Error: cmd.PrefixAccessDenied{}}}, nil
+		deleteObjects: func(context.Context, string, []objectlayer.ObjectToDelete, objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError, error) {
+			return nil, []objectlayer.DeleteObjectsError{{ObjectName: "key", Error: objectlayer.PrefixAccessDenied{}}}, nil
 		},
 	}
 	body := []byte("<Delete><Object><Key>key</Key></Object></Delete>")

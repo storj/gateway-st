@@ -123,20 +123,13 @@ func parseRangeForGet(rangeStr string) (*objectlayer.HTTPRangeSpec, error) {
 // rangeOffsetLength returns the start offset and length of the portion of an object of the given
 // size that is selected by rangeSpec. A nil rangeSpec selects the entire object.
 func rangeOffsetLength(rangeSpec *objectlayer.HTTPRangeSpec, size int64) (start, length int64, err error) {
-	switch {
-	case rangeSpec == nil:
-		return 0, size, nil
-	case size == 0:
-		// Like S3, no range of an empty object is satisfiable.
+	// Like S3, no range of an empty object is satisfiable.
+	if rangeSpec != nil && size == 0 {
 		return 0, 0, apierr.CodeInvalidRange
-	case rangeSpec.IsSuffixLength:
-		length = min(-rangeSpec.Start, size)
-		return size - length, length, nil
-	case rangeSpec.Start >= size:
-		return 0, 0, apierr.CodeInvalidRange
-	case rangeSpec.End > -1:
-		return rangeSpec.Start, min(rangeSpec.End, size-1) - rangeSpec.Start + 1, nil
-	default:
-		return rangeSpec.Start, size - rangeSpec.Start, nil
 	}
+	start, length, ok := rangeSpec.OffsetLength(size)
+	if !ok {
+		return 0, 0, apierr.CodeInvalidRange
+	}
+	return start, length, nil
 }

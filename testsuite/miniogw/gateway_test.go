@@ -30,6 +30,7 @@ import (
 	"storj.io/common/testcontext"
 	"storj.io/common/testrand"
 	"storj.io/common/uuid"
+	"storj.io/gateway/api/objectlayer"
 	"storj.io/gateway/miniogw"
 	minio "storj.io/minio/cmd"
 	"storj.io/minio/cmd/config/storageclass"
@@ -293,10 +294,10 @@ func TestGetBucketLocation(t *testing.T) {
 		defer func() { require.NoError(t, locator.Shutdown(ctx)) }()
 
 		_, err = locator.GetBucketLocation(ctx, "")
-		assert.Equal(t, minio.BucketNameInvalid{}, err)
+		assert.Equal(t, objectlayer.BucketNameInvalid{}, err)
 
 		_, err = locator.GetBucketLocation(ctx, testBucket)
-		assert.Equal(t, minio.BucketNotFound{Bucket: testBucket}, err)
+		assert.Equal(t, objectlayer.BucketNotFound{Bucket: testBucket}, err)
 
 		_, err = project.CreateBucket(ctx, testBucket)
 		require.NoError(t, err)
@@ -379,7 +380,7 @@ func TestListLicenses(t *testing.T) {
 		defer func() { require.NoError(t, lister.Shutdown(ctx)) }()
 
 		_, err = lister.ListLicenses(ctx, "", "object-mount")
-		assert.Equal(t, minio.BucketNameInvalid{}, err)
+		assert.Equal(t, objectlayer.BucketNameInvalid{}, err)
 
 		licenses, err := lister.ListLicenses(ctx, testBucket, "object-mount")
 		require.NoError(t, err)
@@ -1489,14 +1490,14 @@ func TestGetDeleteMarker(t *testing.T) {
 		require.True(t, marker.DeleteMarker)
 
 		expected := miniogw.DeleteMarkerError{
-			MethodNotAllowed: minio.MethodNotAllowed{Bucket: testBucket, Object: testFile},
+			MethodNotAllowed: objectlayer.MethodNotAllowed{Bucket: testBucket, Object: testFile},
 			VersionID:        marker.VersionID,
 		}
 		opts := minio.ObjectOptions{VersionID: marker.VersionID}
 
 		_, err = layer.GetObjectInfo(ctx, testBucket, testFile, opts)
 		require.Equal(t, expected, err)
-		require.ErrorIs(t, err, minio.MethodNotAllowed{Bucket: testBucket, Object: testFile})
+		require.ErrorIs(t, err, objectlayer.MethodNotAllowed{Bucket: testBucket, Object: testFile})
 
 		_, err = layer.GetObjectNInfo(ctx, testBucket, testFile, nil, nil, 0, opts)
 		require.Equal(t, expected, err)

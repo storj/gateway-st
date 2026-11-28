@@ -8,11 +8,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	minio "storj.io/minio/cmd"
+	"storj.io/gateway/api/objectlayer"
 )
 
 func TestVerifyIfNoneMatch(t *testing.T) {
-	unimplementedErr := minio.NotImplemented{Message: "If-None-Match only supports a single value of '*'"}
+	unimplementedErr := objectlayer.NotImplemented{Message: "If-None-Match only supports a single value of '*'"}
 
 	var testCases = []struct {
 		name  string

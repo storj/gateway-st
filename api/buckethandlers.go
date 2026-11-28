@@ -42,7 +42,6 @@ import (
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
 	"storj.io/minio/pkg/bucket/versioning"
 	"storj.io/minio/pkg/event"
-	"storj.io/minio/pkg/hash"
 )
 
 const (
@@ -902,8 +901,7 @@ func (api *API) PostObjectHandler(w http.ResponseWriter, r *http.Request) {
 	if lengthRange := postPolicy.Conditions.ContentLengthRange; lengthRange.Valid {
 		sizeLimit = max(min(lengthRange.Max, sizeLimit), 0)
 	}
-	hashReader := hash.NewAwsigReader(NewLimitedAwsigReader(awsigReader, sizeLimit), -1, -1)
-	pReader := objectlayer.NewPutObjReader(hashReader)
+	pReader := objectlayer.NewPutObjReader(NewLimitedAwsigReader(awsigReader, sizeLimit), -1)
 
 	// Like keys in the URL, the key must be valid UTF-8.
 	objectKey := postForm.Get("key").Value

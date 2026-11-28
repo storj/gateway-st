@@ -16,12 +16,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/amwolff/awsig"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"storj.io/common/testrand"
 	"storj.io/gateway/api/objectlayer"
-	minioHash "storj.io/minio/pkg/hash"
 )
 
 // TestCombineChecksumValues checks the checksums that S3 returned for an upload of 5 MiB of 'a'
@@ -173,9 +173,9 @@ func TestNewPartChecksum(t *testing.T) {
 	newData := func() *objectlayer.PutObjReader {
 		sum, err := base64.StdEncoding.DecodeString(crc32Value)
 		require.NoError(t, err)
-		return objectlayer.NewPutObjReader(hashReader{
+		return newPutObjReader(hashReader{
 			Reader: strings.NewReader("hello world"),
-			sums:   map[minioHash.Algorithm][]byte{minioHash.AlgorithmCRC32: sum},
+			sums:   map[awsig.ChecksumAlgorithm][]byte{awsig.AlgorithmCRC32: sum},
 		})
 	}
 	read := func(t *testing.T, checksum *objectlayer.PutChecksum) objectlayer.Checksum {
@@ -350,15 +350,18 @@ func TestParseChecksumAlgorithm(t *testing.T) {
 	require.Error(t, err)
 }
 
-// hashReader is a minioHash.Reader of data that computed the checksums in sums.
+// hashReader is an awsig.Reader of data that computed the checksums in sums.
 type hashReader struct {
 	*strings.Reader
-	sums map[minioHash.Algorithm][]byte
+	sums map[awsig.ChecksumAlgorithm][]byte
 }
 
-func (r hashReader) Size() int64                                        { return r.Reader.Size() }
-func (r hashReader) ActualSize() int64                                  { return r.Reader.Size() }
-func (r hashReader) Checksums() (map[minioHash.Algorithm][]byte, error) { return r.sums, nil }
+func (r hashReader) Checksums() (map[awsig.ChecksumAlgorithm][]byte, error) { return r.sums, nil }
+
+// newPutObjReader returns a PutObjReader of r.
+func newPutObjReader(r hashReader) *objectlayer.PutObjReader {
+	return objectlayer.NewPutObjReader(r, r.Size())
+}
 
 func TestPutChecksum(t *testing.T) {
 	// The checksums of "hello world" that S3 returns.
@@ -380,7 +383,7 @@ func TestPutChecksum(t *testing.T) {
 
 	t.Run("default", func(t *testing.T) {
 		for algorithm, value := range values {
-			data := objectlayer.NewPutObjReader(hashReader{Reader: strings.NewReader("hello world")})
+			data := newPutObjReader(hashReader{Reader: strings.NewReader("hello world")})
 			got := read(t, objectlayer.NewPutChecksum(data, objectlayer.ChecksumAlgorithmNone, algorithm))
 			assert.Equal(t, objectlayer.Checksum{Algorithm: algorithm, Value: value}, got, algorithm)
 		}
@@ -389,9 +392,9 @@ func TestPutChecksum(t *testing.T) {
 	t.Run("requested", func(t *testing.T) {
 		crc32, err := base64.StdEncoding.DecodeString(values[objectlayer.ChecksumAlgorithmCRC32])
 		require.NoError(t, err)
-		data := objectlayer.NewPutObjReader(hashReader{
+		data := newPutObjReader(hashReader{
 			Reader: strings.NewReader("hello world"),
-			sums:   map[minioHash.Algorithm][]byte{minioHash.AlgorithmCRC32: crc32},
+			sums:   map[awsig.ChecksumAlgorithm][]byte{awsig.AlgorithmCRC32: crc32},
 		})
 		// The requested checksum is the one the data computed, not the default.
 		got := read(t, objectlayer.NewPutChecksum(data, objectlayer.ChecksumAlgorithmCRC32, objectlayer.ChecksumAlgorithmCRC64NVME))
@@ -399,7 +402,7 @@ func TestPutChecksum(t *testing.T) {
 	})
 
 	t.Run("requested but not computed", func(t *testing.T) {
-		data := objectlayer.NewPutObjReader(hashReader{Reader: strings.NewReader("hello world")})
+		data := newPutObjReader(hashReader{Reader: strings.NewReader("hello world")})
 		checksum := objectlayer.NewPutChecksum(data, objectlayer.ChecksumAlgorithmSHA1, objectlayer.ChecksumAlgorithmNone)
 		_, err := io.ReadAll(checksum.Reader())
 		require.NoError(t, err)
@@ -408,7 +411,7 @@ func TestPutChecksum(t *testing.T) {
 	})
 
 	t.Run("none", func(t *testing.T) {
-		data := objectlayer.NewPutObjReader(hashReader{Reader: strings.NewReader("hello world")})
+		data := newPutObjReader(hashReader{Reader: strings.NewReader("hello world")})
 		got := read(t, objectlayer.NewPutChecksum(data, objectlayer.ChecksumAlgorithmNone, objectlayer.ChecksumAlgorithmNone))
 		assert.Equal(t, objectlayer.Checksum{}, got)
 	})

@@ -905,7 +905,7 @@ func (l *Layer) GetObjectNInfo(ctx context.Context, bucket, object string, rs *o
 	}
 	objectlayer.SelectParts(&info, parts, opts)
 
-	offset, length, err := rs.GetOffsetLength(info.Size)
+	offset, length, ok := rs.OffsetLength(info.Size)
 	switch {
 	case opts.PartNumber > 0 && len(info.Parts) == 1:
 		offset, length = info.Parts[0].Offset, info.Parts[0].Size
@@ -913,7 +913,7 @@ func (l *Layer) GetObjectNInfo(ctx context.Context, bucket, object string, rs *o
 		// The part doesn't exist, which the caller decides how to answer. Part 1 of an object
 		// that wasn't uploaded in parts is the entire object.
 		offset, length = 0, 0
-	case err != nil:
+	case !ok:
 		_ = f.Close()
 		return nil, objectlayer.InvalidRange{OffsetBegin: rs.Start, OffsetEnd: rs.End, ResourceSize: info.Size}
 	}
