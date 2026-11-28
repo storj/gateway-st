@@ -429,13 +429,13 @@ func maybeAbortMultipartUpload(ctx context.Context, t *testing.T, err error, pro
 }
 
 func addPendingMultipartUpload(ctx context.Context, t *testing.T, project *uplink.Project, bucket *uplink.Bucket) {
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		upload, err := project.BeginUpload(ctx, bucket.Name, testFile2, nil)
 		require.NoError(t, err)
 
 		t.Logf("%d: started upload of %s with ID=%s", i, upload.Key, upload.UploadID)
 
-		for j := uint32(0); j < 3; j++ {
+		for j := range uint32(3) {
 			part, err := project.UploadPart(ctx, bucket.Name, testFile2, upload.UploadID, j)
 			maybeAbortPartUpload(t, err, part)
 			maybeAbortMultipartUpload(ctx, t, err, project, bucket.Name, testFile2, upload.UploadID)
@@ -2562,7 +2562,7 @@ func TestDeleteObjects(t *testing.T) {
 
 			t.Run("Too many items", func(t *testing.T) {
 				objects := make([]minio.ObjectToDelete, 0, 1001)
-				for i := 0; i < metabase.DeleteObjectsMaxItems+1; i++ {
+				for range metabase.DeleteObjectsMaxItems + 1 {
 					objects = append(objects, object)
 				}
 				test(t, testBucket, objects, miniogw.ErrDeleteObjectsTooManyItems)
@@ -3192,7 +3192,7 @@ func TestPutObjectPartZeroBytesLastPart(t *testing.T) {
 
 		// Upload two non-zero parts:
 
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			h, err := hash.NewDefaultReader(
 				bytes.NewReader([]byte(nonZeroContent)),
 				nonZeroContentLen,
@@ -3375,7 +3375,7 @@ func TestListObjectParts(t *testing.T) {
 		now := time.Now()
 		totalPartsCount := 3
 		minioReaders := make([]*minio.PutObjReader, 3)
-		for i := 0; i < totalPartsCount; i++ {
+		for i := range totalPartsCount {
 			minioReaders[i] = newMinioPutObjReader(t)
 			info, err := layer.PutObjectPart(ctx, testBucket, testFile, uploadID, i+1, minioReaders[i], minio.ObjectOptions{})
 			require.NoError(t, err)
@@ -3395,7 +3395,7 @@ func TestListObjectParts(t *testing.T) {
 		require.Equal(t, testFile, listParts.Object)
 		require.Equal(t, uploadID, listParts.UploadID)
 		require.Len(t, listParts.Parts, totalPartsCount)
-		for i := 0; i < totalPartsCount; i++ {
+		for i := range totalPartsCount {
 			assert.Equal(t, i+1, listParts.Parts[i].PartNumber)
 			assert.Equal(t, minioReaders[i].Size(), listParts.Parts[i].Size)
 			assert.Equal(t, minioReaders[i].ActualSize(), listParts.Parts[i].ActualSize)
@@ -3416,7 +3416,7 @@ func TestListObjectParts(t *testing.T) {
 		require.Equal(t, 0, listParts.PartNumberMarker)
 		require.Equal(t, 0+2, listParts.NextPartNumberMarker)
 		require.Len(t, listParts.Parts, 2)
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			assert.Equal(t, i+1, listParts.Parts[i].PartNumber)
 			assert.Equal(t, minioReaders[i].Size(), listParts.Parts[i].Size)
 			assert.Equal(t, minioReaders[i].ActualSize(), listParts.Parts[i].ActualSize)
@@ -4342,7 +4342,7 @@ func TestProjectUsageLimit(t *testing.T) {
 
 		time.Sleep(10 * time.Second)
 		// We'll be able to download 5X before reach the limit.
-		for i := 0; i < 5; i++ {
+		for range 5 {
 			err = minio.GetObject(ctxWithProject, layer, "testbucket", "test/path1", 0, -1, io.Discard, "", minio.ObjectOptions{})
 			require.NoError(t, err)
 		}

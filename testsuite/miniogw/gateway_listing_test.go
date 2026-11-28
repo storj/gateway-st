@@ -570,7 +570,7 @@ func testListObjectsLoop(t *testing.T, listObjects listObjectsFunc) {
 
 		wantNonRecursiveObjects := make(map[string]struct{})
 
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			file, err := createFile(ctx, project, testBucketInfo.Name, fmt.Sprintf("1/3/%d", i), nil, nil)
 			require.NoError(t, err)
 
@@ -1317,7 +1317,7 @@ func testListObjectsCompatibility(t *testing.T, s3Compatibility miniogw.S3Compat
 
 	var paths, prefixed []string
 
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		p := testrand.Path()
 
 		if i%2 == 0 {
