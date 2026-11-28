@@ -681,15 +681,14 @@ func checksumValueHeaders(h http.Header) (headers []string, algorithms []awsig.C
 // X-Amz-Checksum-Type headers of a request that creates a multipart upload ask its checksums to
 // have. Only CRC checksums can be of the whole object, and CRC64NVME checksums can only be.
 func multipartChecksumHeaders(h http.Header) (objectlayer.ChecksumAlgorithm, objectlayer.ChecksumType, error) {
-	invalid := func(description string) (objectlayer.ChecksumAlgorithm, objectlayer.ChecksumType, error) {
-		return objectlayer.ChecksumAlgorithmNone, objectlayer.ChecksumTypeNone,
-			apierr.Response{Code: "InvalidRequest", Description: description, HTTPStatusCode: http.StatusBadRequest}
+	invalid := func(err error) (objectlayer.ChecksumAlgorithm, objectlayer.ChecksumType, error) {
+		return objectlayer.ChecksumAlgorithmNone, objectlayer.ChecksumTypeNone, err
 	}
 
 	name, typeName := h.Get(xhttp.AmzChecksumAlgorithm), h.Get(xhttp.AmzChecksumType)
 	if name == "" {
 		if typeName != "" {
-			return invalid("The x-amz-checksum-type header can only be used with the x-amz-checksum-algorithm header.")
+			return invalid(apierr.CodeChecksumTypeWithoutAlgorithm)
 		}
 		return objectlayer.ChecksumAlgorithmNone, objectlayer.ChecksumTypeNone, nil
 	}
@@ -698,7 +697,7 @@ func multipartChecksumHeaders(h http.Header) (objectlayer.ChecksumAlgorithm, obj
 	case errors.Is(err, apierr.CodeChecksumsUnsupported):
 		return objectlayer.ChecksumAlgorithmNone, objectlayer.ChecksumTypeNone, err
 	case err != nil:
-		return invalid("Checksum algorithm provided is unsupported.")
+		return invalid(apierr.CodeChecksumAlgorithmUnsupported)
 	}
 
 	isCRC := algorithm == awsig.AlgorithmCRC32 || algorithm == awsig.AlgorithmCRC32C || algorithm == awsig.AlgorithmCRC64NVME
@@ -707,16 +706,20 @@ func multipartChecksumHeaders(h http.Header) (objectlayer.ChecksumAlgorithm, obj
 	case "":
 	case "COMPOSITE":
 		if algorithm == awsig.AlgorithmCRC64NVME {
-			return invalid("The COMPOSITE checksum type cannot be used with the CRC64NVME checksum algorithm.")
+			return invalid(apierr.CodeCompositeChecksumCRC64NVME)
 		}
 		checksumType = objectlayer.ChecksumTypeComposite
 	case "FULL_OBJECT":
 		if !isCRC {
-			return invalid("The FULL_OBJECT checksum type cannot be used with the " + strings.ToUpper(algorithm.String()) + " checksum algorithm.")
+			return invalid(apierr.Response{
+				Code:           "InvalidRequest",
+				Description:    "The FULL_OBJECT checksum type cannot be used with the " + strings.ToUpper(algorithm.String()) + " checksum algorithm.",
+				HTTPStatusCode: http.StatusBadRequest,
+			})
 		}
 		checksumType = objectlayer.ChecksumTypeFullObject
 	default:
-		return invalid("Value for x-amz-checksum-type header is invalid.")
+		return invalid(apierr.CodeInvalidChecksumType)
 	}
 	objAlgorithm, err := objectChecksumAlgorithm(algorithm)
 	return objAlgorithm, checksumType, err
@@ -733,7 +736,7 @@ func completeChecksumHeaders(h http.Header) (checksumType objectlayer.ChecksumTy
 		case len(typeName) == 1 && strings.EqualFold(typeName[0], "FULL_OBJECT"):
 			checksumType = objectlayer.ChecksumTypeFullObject
 		default:
-			return 0, 0, "", apierr.Response{Code: "InvalidRequest", Description: "Value for x-amz-checksum-type header is invalid.", HTTPStatusCode: http.StatusBadRequest}
+			return 0, 0, "", apierr.CodeInvalidChecksumType
 		}
 	}
 
@@ -958,7 +961,7 @@ func checksumMode(h http.Header) (enabled bool, err error) {
 		return false, nil
 	}
 	if len(values) != 1 || !strings.EqualFold(strings.TrimSpace(values[0]), "ENABLED") {
-		return false, apierr.Response{Code: "InvalidRequest", Description: "Value for x-amz-checksum-mode header is invalid.", HTTPStatusCode: http.StatusBadRequest}
+		return false, apierr.CodeInvalidChecksumMode
 	}
 	return true, nil
 }

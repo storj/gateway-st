@@ -1007,3 +1007,38 @@
   code: MalformedXML
   description: The list of objects contains too many items.
   http_status: 400
+
+- name: ChecksumTypeWithoutAlgorithm
+  code: InvalidRequest
+  description: The x-amz-checksum-type header can only be used with the x-amz-checksum-algorithm header.
+  http_status: 400
+
+- name: ChecksumAlgorithmUnsupported
+  code: InvalidRequest
+  description: Checksum algorithm provided is unsupported.
+  http_status: 400
+
+- name: CompositeChecksumCRC64NVME
+  code: InvalidRequest
+  description: The COMPOSITE checksum type cannot be used with the CRC64NVME checksum algorithm.
+  http_status: 400
+
+- name: InvalidChecksumType
+  code: InvalidRequest
+  description: Value for x-amz-checksum-type header is invalid.
+  http_status: 400
+
+- name: InvalidChecksumMode
+  code: InvalidRequest
+  description: Value for x-amz-checksum-mode header is invalid.
+  http_status: 400
+
+- name: DuplicateIfMatch
+  code: InvalidRequest
+  description: 'Duplicate header name found: If-Match'
+  http_status: 400
+
+- name: DuplicateIfNoneMatch
+  code: InvalidRequest
+  description: 'Duplicate header name found: If-None-Match'
+  http_status: 400

@@ -57,18 +57,19 @@ func TestCreateMultipartUploadChecksumHeaders(t *testing.T) {
 	for _, tt := range []struct {
 		algorithm, checksumType string
 		status                  int
+		message                 string
 	}{
-		{"", "", http.StatusOK},
-		{"CRC32", "", http.StatusOK},
-		{"crc32c", "FULL_OBJECT", http.StatusOK},
-		{"CRC64NVME", "FULL_OBJECT", http.StatusOK},
-		{"SHA256", "COMPOSITE", http.StatusOK},
-		{"FOO", "", http.StatusBadRequest},
-		{"", "COMPOSITE", http.StatusBadRequest},
-		{"SHA256", "FULL_OBJECT", http.StatusBadRequest},
-		{"CRC64NVME", "COMPOSITE", http.StatusBadRequest},
-		{"CRC32", "BOGUS", http.StatusBadRequest},
-		{"MD5", "", http.StatusNotImplemented},
+		{"", "", http.StatusOK, ""},
+		{"CRC32", "", http.StatusOK, ""},
+		{"crc32c", "FULL_OBJECT", http.StatusOK, ""},
+		{"CRC64NVME", "FULL_OBJECT", http.StatusOK, ""},
+		{"SHA256", "COMPOSITE", http.StatusOK, ""},
+		{"FOO", "", http.StatusBadRequest, "Checksum algorithm provided is unsupported."},
+		{"", "COMPOSITE", http.StatusBadRequest, "The x-amz-checksum-type header can only be used with the x-amz-checksum-algorithm header."},
+		{"SHA256", "FULL_OBJECT", http.StatusBadRequest, "The FULL_OBJECT checksum type cannot be used with the SHA256 checksum algorithm."},
+		{"CRC64NVME", "COMPOSITE", http.StatusBadRequest, "The COMPOSITE checksum type cannot be used with the CRC64NVME checksum algorithm."},
+		{"CRC32", "BOGUS", http.StatusBadRequest, "Value for x-amz-checksum-type header is invalid."},
+		{"MD5", "", http.StatusNotImplemented, ""},
 	} {
 		header := http.Header{}
 		if tt.algorithm != "" {
@@ -79,5 +80,8 @@ func TestCreateMultipartUploadChecksumHeaders(t *testing.T) {
 		}
 		resp := serve(t, objectAPI, http.MethodPost, "/bucket/key?uploads", header, nil)
 		require.Equal(t, tt.status, resp.StatusCode, "%s %s: %s", tt.algorithm, tt.checksumType, resp.Body)
+		if tt.message != "" {
+			require.Contains(t, resp.Body, "<Code>InvalidRequest</Code><Message>"+tt.message+"</Message>")
+		}
 	}
 }

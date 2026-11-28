@@ -1543,13 +1543,15 @@ const (
 // tests that match S3 (test_put_object_ifmatch_* and test_atomic_conditional_write_1mb).
 func (api *API) rejectUnsupportedConditions(w http.ResponseWriter, r *http.Request, kind conditionalRequest) bool {
 	// Like S3, repeated If-Match and If-None-Match lines are refused first.
-	for _, name := range []string{xhttp.IfMatch, xhttp.IfNoneMatch} {
-		if len(r.Header.Values(name)) > 1 {
-			api.writeErrorResponse(w, r, apierr.Response{
-				Code:           "InvalidRequest",
-				Description:    "Duplicate header name found: " + name,
-				HTTPStatusCode: http.StatusBadRequest,
-			})
+	for _, header := range []struct {
+		name string
+		code apierr.Code
+	}{
+		{xhttp.IfMatch, apierr.CodeDuplicateIfMatch},
+		{xhttp.IfNoneMatch, apierr.CodeDuplicateIfNoneMatch},
+	} {
+		if len(r.Header.Values(header.name)) > 1 {
+			api.writeErrorResponse(w, r, header.code)
 			return true
 		}
 	}

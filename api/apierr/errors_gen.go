@@ -27,9 +27,12 @@ const (
 	CodeBucketInvalidStateObjectLock
 	CodeBucketNotEmpty
 	CodeBucketObjectLockNotEnabled
+	CodeChecksumAlgorithmUnsupported
 	CodeChecksumMismatch
+	CodeChecksumTypeWithoutAlgorithm
 	CodeChecksumsUnsupported
 	CodeClientDisconnected
+	CodeCompositeChecksumCRC64NVME
 	CodeContentLengthWithTransferEncoding
 	CodeContentMD5Mismatch
 	CodeContentSHA256Mismatch
@@ -46,6 +49,8 @@ const (
 	CodeDeleteObjectsNoItems
 	CodeDeleteObjectsTooManyItems
 	CodeDirectiveRepeated
+	CodeDuplicateIfMatch
+	CodeDuplicateIfNoneMatch
 	CodeDuplicateTagKey
 	CodeEmptyDeleteETag
 	CodeEmptyIfMatch
@@ -69,6 +74,8 @@ const (
 	CodeInvalidAttributeName
 	CodeInvalidBucketName
 	CodeInvalidChecksumAlgorithm
+	CodeInvalidChecksumMode
+	CodeInvalidChecksumType
 	CodeInvalidChunkSize
 	CodeInvalidContentMD5
 	CodeInvalidContentSHA256
@@ -316,9 +323,19 @@ var codeToResponse = map[Code]Response{
 		Description:    "Bucket is missing Object Lock Configuration",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
+	CodeChecksumAlgorithmUnsupported: {
+		Code:           "InvalidRequest",
+		Description:    "Checksum algorithm provided is unsupported.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
 	CodeChecksumMismatch: {
 		Code:           "BadDigest",
 		Description:    "The checksum value you specified did not match what we received.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeChecksumTypeWithoutAlgorithm: {
+		Code:           "InvalidRequest",
+		Description:    "The x-amz-checksum-type header can only be used with the x-amz-checksum-algorithm header.",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
 	CodeChecksumsUnsupported: {
@@ -330,6 +347,11 @@ var codeToResponse = map[Code]Response{
 		Code:           "ClientDisconnected",
 		Description:    "Client disconnected before response was ready",
 		HTTPStatusCode: 499,
+	},
+	CodeCompositeChecksumCRC64NVME: {
+		Code:           "InvalidRequest",
+		Description:    "The COMPOSITE checksum type cannot be used with the CRC64NVME checksum algorithm.",
+		HTTPStatusCode: http.StatusBadRequest,
 	},
 	CodeContentLengthWithTransferEncoding: {
 		Code:           "InvalidRequest",
@@ -409,6 +431,16 @@ var codeToResponse = map[Code]Response{
 	CodeDirectiveRepeated: {
 		Code:           "InvalidArgument",
 		Description:    "only one value should be specified",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeDuplicateIfMatch: {
+		Code:           "InvalidRequest",
+		Description:    "Duplicate header name found: If-Match",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeDuplicateIfNoneMatch: {
+		Code:           "InvalidRequest",
+		Description:    "Duplicate header name found: If-None-Match",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
 	CodeDuplicateTagKey: {
@@ -524,6 +556,16 @@ var codeToResponse = map[Code]Response{
 	CodeInvalidChecksumAlgorithm: {
 		Code:           "InvalidRequest",
 		Description:    "The algorithm type you specified in x-amz-checksum- header is invalid.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeInvalidChecksumMode: {
+		Code:           "InvalidRequest",
+		Description:    "Value for x-amz-checksum-mode header is invalid.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeInvalidChecksumType: {
+		Code:           "InvalidRequest",
+		Description:    "Value for x-amz-checksum-type header is invalid.",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
 	CodeInvalidChunkSize: {
