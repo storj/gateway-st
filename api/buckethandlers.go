@@ -39,8 +39,6 @@ import (
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/cmd"
-	"storj.io/minio/cmd/config/storageclass"
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
 	"storj.io/minio/pkg/bucket/versioning"
 	"storj.io/minio/pkg/event"
@@ -445,7 +443,7 @@ func (api *API) GetBucketAclHandler(w http.ResponseWriter, r *http.Request) {
 
 	acl := &accessControlPolicy{
 		XMLNS: "http://s3.amazonaws.com/doc/2006-03-01/",
-		Owner: cmd.Owner{
+		Owner: owner{
 			ID: defaultOwnerID,
 		},
 	}
@@ -558,7 +556,7 @@ func (api *API) GetBucketLocationHandler(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	resp, err := encodeResponse(cmd.LocationResponse{Location: location})
+	resp, err := encodeResponse(locationResponse{Location: location})
 	if err != nil {
 		api.writeErrorResponse(w, r, err)
 		return
@@ -665,7 +663,7 @@ func (api *API) GetBucketPolicyStatusHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	encodedSuccessResponse, err := encodeResponse(cmd.PolicyStatus{
+	encodedSuccessResponse, err := encodeResponse(policyStatus{
 		// Our buckets are never public.
 		IsPublic: "false",
 	})
@@ -865,7 +863,7 @@ func (api *API) PostObjectHandler(w http.ResponseWriter, r *http.Request) {
 		api.writeErrorResponse(w, r, err)
 		return
 	}
-	if metadata[xhttp.AmzStorageClass] == storageclass.ONEZONE {
+	if metadata[xhttp.AmzStorageClass] == storageClassOneZoneIA {
 		delete(metadata, xhttp.AmzStorageClass)
 	}
 
@@ -948,12 +946,12 @@ func (api *API) PostObjectHandler(w http.ResponseWriter, r *http.Request) {
 
 	switch successStatus {
 	case "201":
-		resp, err := encodeResponse(postResponse{PostResponse: cmd.PostResponse{
+		resp, err := encodeResponse(postResponse{
 			Bucket:   objInfo.Bucket,
 			Key:      objInfo.Name,
 			ETag:     `"` + objInfo.ETag + `"`,
 			Location: w.Header().Get(xhttp.Location),
-		}})
+		})
 		if err != nil {
 			api.writeErrorResponse(w, r, err)
 			return

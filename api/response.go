@@ -44,7 +44,6 @@ import (
 	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/minio/cmd"
-	"storj.io/minio/cmd/crypto"
 	"storj.io/minio/cmd/logger"
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
 	"storj.io/minio/pkg/bucket/versioning"
@@ -54,8 +53,15 @@ import (
 
 const (
 	defaultOwnerID      = "7b25a206cc747e61355f1af9395c2e1dc93664b7b64838ca859b245e20dead3c"
-	defaultStorageClass = "STANDARD"
+	defaultStorageClass = storageClassStandard
 	iso8601Milli        = "2006-01-02T15:04:05.000Z"
+)
+
+// The storage classes that the API accepts.
+const (
+	storageClassStandard          = "STANDARD"
+	storageClassReducedRedundancy = "REDUCED_REDUNDANCY"
+	storageClassOneZoneIA         = "ONEZONE_IA"
 )
 
 type mimeType string
@@ -140,7 +146,7 @@ func (api *API) writeResponse(w http.ResponseWriter, r *http.Request, statusCode
 
 func setCommonHeaders(w http.ResponseWriter) {
 	w.Header().Set(xhttp.AcceptRanges, "bytes")
-	crypto.RemoveSensitiveHeaders(w.Header())
+	removeSensitiveHeaders(w.Header())
 }
 
 func encodeResponse(response any) ([]byte, error) {
@@ -585,7 +591,7 @@ func generateListObjectsResponse(bucketName string, params listObjectsParams, li
 		Delimiter:      s3EncodeName(params.delimiter, params.encodingType),
 		MaxKeys:        params.maxKeys,
 		IsTruncated:    listInfo.IsTruncated,
-		CommonPrefixes: make([]cmd.CommonPrefix, 0, len(listInfo.Prefixes)),
+		CommonPrefixes: make([]commonPrefix, 0, len(listInfo.Prefixes)),
 	}
 
 	// Like S3, NextMarker is only sent with a delimiter. Without one, the last key is the marker.
@@ -602,7 +608,7 @@ func generateListObjectsResponse(bucketName string, params listObjectsParams, li
 			Key:          s3EncodeName(object.Name, params.encodingType),
 			LastModified: object.ModTime.UTC().Format(iso8601Milli),
 			Size:         object.Size,
-			Owner: cmd.Owner{
+			Owner: owner{
 				ID: defaultOwnerID,
 			},
 		}
@@ -622,7 +628,7 @@ func generateListObjectsResponse(bucketName string, params listObjectsParams, li
 	}
 
 	for _, prefix := range listInfo.Prefixes {
-		data.CommonPrefixes = append(data.CommonPrefixes, cmd.CommonPrefix{
+		data.CommonPrefixes = append(data.CommonPrefixes, commonPrefix{
 			Prefix: s3EncodeName(prefix, params.encodingType),
 		})
 	}
@@ -642,7 +648,7 @@ func generateListObjectsV2Response(bucketName string, params listObjectsV2Params
 		ContinuationToken:     base64.StdEncoding.EncodeToString([]byte(params.token)),
 		NextContinuationToken: base64.StdEncoding.EncodeToString([]byte(listInfo.NextContinuationToken)),
 		IsTruncated:           listInfo.IsTruncated,
-		CommonPrefixes:        make([]cmd.CommonPrefix, 0, len(listInfo.Prefixes)),
+		CommonPrefixes:        make([]commonPrefix, 0, len(listInfo.Prefixes)),
 	}
 
 	for _, object := range listInfo.Objects {
@@ -658,7 +664,7 @@ func generateListObjectsV2Response(bucketName string, params listObjectsV2Params
 		content.ChecksumAlgorithm, content.ChecksumType = listChecksum(object.Checksum)
 
 		if params.fetchOwner {
-			content.Owner = &cmd.Owner{
+			content.Owner = &owner{
 				ID: defaultOwnerID,
 			}
 		}
@@ -677,7 +683,7 @@ func generateListObjectsV2Response(bucketName string, params listObjectsV2Params
 	}
 
 	for _, prefix := range listInfo.Prefixes {
-		data.CommonPrefixes = append(data.CommonPrefixes, cmd.CommonPrefix{
+		data.CommonPrefixes = append(data.CommonPrefixes, commonPrefix{
 			Prefix: s3EncodeName(prefix, params.encodingType),
 		})
 	}
@@ -700,7 +706,7 @@ func generateListVersionsResponse(bucketName string, params listObjectVersionsPa
 		NextVersionIDMarker: listInfo.NextVersionIDMarker,
 		VersionIDMarker:     params.versionIDMarker,
 		IsTruncated:         listInfo.IsTruncated,
-		CommonPrefixes:      make([]cmd.CommonPrefix, 0, len(listInfo.Prefixes)),
+		CommonPrefixes:      make([]commonPrefix, 0, len(listInfo.Prefixes)),
 	}
 
 	for _, object := range listInfo.Objects {
@@ -708,15 +714,11 @@ func generateListVersionsResponse(bucketName string, params listObjectVersionsPa
 			continue
 		}
 
-		content := cmd.ObjectVersion{
-			Object: cmd.Object{
-				Key:          s3EncodeName(object.Name, params.encodingType),
-				LastModified: object.ModTime.UTC().Format(iso8601Milli),
-				Size:         object.Size,
-				Owner: cmd.Owner{
-					ID: defaultOwnerID,
-				},
-			},
+		content := objectVersion{
+			Key:            s3EncodeName(object.Name, params.encodingType),
+			LastModified:   object.ModTime.UTC().Format(iso8601Milli),
+			Size:           object.Size,
+			Owner:          owner{ID: defaultOwnerID},
 			VersionID:      object.VersionID,
 			IsLatest:       object.IsLatest,
 			IsDeleteMarker: object.DeleteMarker,
@@ -736,13 +738,12 @@ func generateListVersionsResponse(bucketName string, params listObjectVersionsPa
 			content.VersionID = nullVersionID
 		}
 
-		version := objectVersion{ObjectVersion: content}
-		version.ChecksumAlgorithm, version.ChecksumType = listChecksum(object.Checksum)
-		data.Versions = append(data.Versions, version)
+		content.ChecksumAlgorithm, content.ChecksumType = listChecksum(object.Checksum)
+		data.Versions = append(data.Versions, content)
 	}
 
 	for _, prefix := range listInfo.Prefixes {
-		data.CommonPrefixes = append(data.CommonPrefixes, cmd.CommonPrefix{
+		data.CommonPrefixes = append(data.CommonPrefixes, commonPrefix{
 			Prefix: s3EncodeName(prefix, params.encodingType),
 		})
 	}
@@ -771,13 +772,13 @@ func generateListMultipartUploadsResponse(bucket string, listInfo objectlayer.Li
 		MaxUploads:         listInfo.MaxUploads,
 		NextUploadIDMarker: listInfo.NextUploadIDMarker,
 		UploadIDMarker:     listInfo.UploadIDMarker,
-		CommonPrefixes:     make([]cmd.CommonPrefix, len(listInfo.CommonPrefixes)),
+		CommonPrefixes:     make([]commonPrefix, len(listInfo.CommonPrefixes)),
 		Uploads:            make([]listUpload, len(listInfo.Uploads)),
 	}
 
-	for index, commonPrefix := range listInfo.CommonPrefixes {
-		listMultipartUploadsResponse.CommonPrefixes[index] = cmd.CommonPrefix{
-			Prefix: s3EncodeName(commonPrefix, encodingType),
+	for index, prefix := range listInfo.CommonPrefixes {
+		listMultipartUploadsResponse.CommonPrefixes[index] = commonPrefix{
+			Prefix: s3EncodeName(prefix, encodingType),
 		}
 	}
 
@@ -785,10 +786,10 @@ func generateListMultipartUploadsResponse(bucket string, listInfo objectlayer.Li
 		listMultipartUploadsResponse.Uploads[index] = listUpload{
 			UploadID: upload.UploadID,
 			Key:      s3EncodeName(upload.Object, encodingType),
-			Initiator: cmd.Initiator{
+			Initiator: initiator{
 				ID: defaultOwnerID,
 			},
-			Owner: cmd.Owner{
+			Owner: owner{
 				ID: defaultOwnerID,
 			},
 			StorageClass: defaultStorageClass,
@@ -807,10 +808,10 @@ func generateListPartsResponse(partsInfo objectlayer.ListPartsInfo) listPartsRes
 		Bucket:   partsInfo.Bucket,
 		Key:      partsInfo.Object,
 		UploadID: partsInfo.UploadID,
-		Initiator: cmd.Initiator{
+		Initiator: initiator{
 			ID: defaultOwnerID,
 		},
-		Owner: cmd.Owner{
+		Owner: owner{
 			ID: defaultOwnerID,
 		},
 		StorageClass:         defaultStorageClass,
@@ -840,16 +841,16 @@ func generateListPartsResponse(partsInfo objectlayer.ListPartsInfo) listPartsRes
 
 func generateListBucketsResponse(bucketInfos []objectlayer.BucketInfo, prefix, continuationToken string) listBucketsResponse {
 	resp := listBucketsResponse{
-		Owner: cmd.Owner{
+		Owner: owner{
 			ID: defaultOwnerID,
 		},
 		ContinuationToken: continuationToken,
 		Prefix:            prefix,
 	}
-	resp.Buckets.Buckets = make([]cmd.Bucket, 0, len(bucketInfos))
+	resp.Buckets.Buckets = make([]listBucket, 0, len(bucketInfos))
 
 	for _, bucketInfo := range bucketInfos {
-		resp.Buckets.Buckets = append(resp.Buckets.Buckets, cmd.Bucket{
+		resp.Buckets.Buckets = append(resp.Buckets.Buckets, listBucket{
 			Name:         bucketInfo.Name,
 			CreationDate: bucketInfo.Created.UTC().Format(iso8601Milli),
 		})
@@ -860,7 +861,7 @@ func generateListBucketsResponse(bucketInfos []objectlayer.BucketInfo, prefix, c
 
 func generateListBucketsWithAttributionResponse(buckets []objectlayer.BucketWithAttributionInfo) listBucketsWithAttributionResponse {
 	resp := listBucketsWithAttributionResponse{
-		Owner: cmd.Owner{
+		Owner: owner{
 			ID: defaultOwnerID,
 		},
 	}

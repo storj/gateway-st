@@ -45,9 +45,6 @@ import (
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/cmd"
-	"storj.io/minio/cmd/config/storageclass"
-	"storj.io/minio/cmd/crypto"
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
 	"storj.io/minio/pkg/hash"
 	"storj.io/minio/pkg/tags"
@@ -357,7 +354,7 @@ func (api *API) UploadPartHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, requested := crypto.IsRequested(r.Header); requested {
+	if sseRequested(r.Header) {
 		api.writeErrorResponse(w, r, apierr.CodeNotImplemented)
 		return
 	}
@@ -590,9 +587,9 @@ func (api *API) PutObjectHandler(w http.ResponseWriter, r *http.Request) {
 		api.writeErrorResponse(w, r, err)
 		return
 	}
-	crypto.RemoveSensitiveEntries(metadata)
+	removeSensitiveMetadata(metadata)
 
-	if val, exists := metadata[xhttp.AmzStorageClass]; exists && val == storageclass.ONEZONE {
+	if val, exists := metadata[xhttp.AmzStorageClass]; exists && val == storageClassOneZoneIA {
 		delete(metadata, xhttp.AmzStorageClass)
 	}
 
@@ -684,7 +681,7 @@ func (api *API) GetObjectAclHandler(w http.ResponseWriter, r *http.Request) {
 
 	acl := &accessControlPolicy{
 		XMLNS: "http://s3.amazonaws.com/doc/2006-03-01/",
-		Owner: cmd.Owner{
+		Owner: owner{
 			ID: defaultOwnerID,
 		},
 	}
@@ -834,7 +831,7 @@ func (api *API) GetObjectAttributesHandler(w http.ResponseWriter, r *http.Reques
 				resp.ObjectParts = newAttributesParts(objInfo, *partsOptions)
 			}
 		case xhttp.StorageClass:
-			resp.StorageClass = storageclass.STANDARD
+			resp.StorageClass = storageClassStandard
 			if objInfo.StorageClass != "" {
 				resp.StorageClass = objInfo.StorageClass
 			}
@@ -1104,7 +1101,7 @@ func (api *API) GetObjectHandler(w http.ResponseWriter, r *http.Request) {
 		api.writeErrorResponse(w, r, encryptionError(apierr.CodeServerSideEncryptionNotValidForPart, r.Header))
 		return
 	}
-	if _, requested := crypto.IsRequested(r.Header); requested {
+	if sseRequested(r.Header) {
 		api.writeErrorResponse(w, r, apierr.CodeBadRequest)
 		return
 	}
@@ -1261,7 +1258,7 @@ func (api *API) HeadObjectHandler(w http.ResponseWriter, r *http.Request) {
 		api.writeErrorResponseHeadersOnly(r, w, encryptionError(apierr.CodeServerSideEncryptionNotValidForPart, r.Header))
 		return
 	}
-	if _, requested := crypto.IsRequested(r.Header); requested {
+	if sseRequested(r.Header) {
 		api.writeErrorResponseHeadersOnly(r, w, apierr.CodeBadRequest)
 		return
 	}
@@ -1720,7 +1717,7 @@ func (api *API) CopyObjectHandler(w http.ResponseWriter, r *http.Request) {
 		api.writeErrorResponse(w, r, err)
 		return
 	}
-	if crypto.SSECopy.IsRequested(r.Header) {
+	if sseCopyCustomerKeyRequested(r.Header) {
 		api.writeErrorResponse(w, r, apierr.CodeNotImplemented)
 		return
 	}
@@ -1810,12 +1807,12 @@ func (api *API) CopyObjectHandler(w http.ResponseWriter, r *http.Request) {
 		if metadata == nil {
 			metadata = make(map[string]string)
 		}
-		crypto.RemoveSSEHeaders(metadata)
+		removeSSEMetadata(metadata)
 	}
 
 	switch storageClass {
 	case "":
-	case storageclass.ONEZONE:
+	case storageClassOneZoneIA:
 		delete(metadata, xhttp.AmzStorageClass)
 	default:
 		metadata[xhttp.AmzStorageClass] = storageClass
@@ -1836,7 +1833,7 @@ func (api *API) CopyObjectHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	metadata = objectlock.FilterObjectLockMetadata(metadata, true, true)
-	crypto.RemoveSensitiveEntries(metadata)
+	removeSensitiveMetadata(metadata)
 	srcInfo.UserDefined = metadata
 
 	dstOpts := objectlayer.ObjectOptions{
@@ -1944,9 +1941,9 @@ func requestStorageClass(r *http.Request) string {
 // validateStorageClass returns an error for a storage class that objects can't be stored in.
 func validateStorageClass(storageClass string) error {
 	switch storageClass {
-	case "", storageclass.STANDARD, storageclass.ONEZONE:
+	case "", storageClassStandard, storageClassOneZoneIA:
 		return nil
-	case storageclass.RRS:
+	case storageClassReducedRedundancy:
 		return apierr.CodeNotImplemented
 	default:
 		return apierr.CodeInvalidStorageClass
@@ -2048,9 +2045,9 @@ func (api *API) CreateMultipartUploadHandler(w http.ResponseWriter, r *http.Requ
 		api.writeErrorResponse(w, r, err)
 		return
 	}
-	crypto.RemoveSensitiveEntries(metadata)
+	removeSensitiveMetadata(metadata)
 
-	if val, exists := metadata[xhttp.AmzStorageClass]; exists && val == storageclass.ONEZONE {
+	if val, exists := metadata[xhttp.AmzStorageClass]; exists && val == storageClassOneZoneIA {
 		delete(metadata, xhttp.AmzStorageClass)
 	}
 
@@ -2090,7 +2087,7 @@ func (api *API) CreateMultipartUploadHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	encodedResp, err := encodeResponse(cmd.InitiateMultipartUploadResponse{
+	encodedResp, err := encodeResponse(initiateMultipartUploadResponse{
 		Bucket:   bucketName,
 		Key:      objectKey,
 		UploadID: upload.UploadID,

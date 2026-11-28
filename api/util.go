@@ -46,7 +46,6 @@ import (
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/cmd/crypto"
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
 	"storj.io/minio/pkg/tags"
 )
@@ -472,14 +471,14 @@ func checkEncryptionHeaders(h http.Header) error {
 		default:
 			return encryptionError(apierr.CodeInvalidEncryptionMethod, h)
 		}
-		if crypto.SSEC.IsRequested(h) {
+		if sseCustomerKeyRequested(h) {
 			return encryptionError(apierr.CodeCustomerKeyWithEncryptionMethod, h)
 		}
 	}
 	if len(h.Values(xhttp.AmzServerSideEncryptionKmsID)) > 0 {
 		return encryptionError(apierr.CodeKMSKeyWithoutKMSEncryption, h)
 	}
-	if len(h.Values(xhttp.AmzServerSideEncryptionKmsContext)) > 0 || crypto.SSEC.IsRequested(h) {
+	if len(h.Values(xhttp.AmzServerSideEncryptionKmsContext)) > 0 || sseCustomerKeyRequested(h) {
 		return apierr.CodeNotImplemented
 	}
 	return nil

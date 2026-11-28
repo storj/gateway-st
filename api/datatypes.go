@@ -27,20 +27,54 @@ import (
 	"time"
 
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/cmd"
 	"storj.io/minio/pkg/tags"
 )
 
 // s3XMLNS is the XML namespace of S3 responses.
 const s3XMLNS = "http://s3.amazonaws.com/doc/2006-03-01/"
 
+// owner is the owner of a bucket, object or upload.
+type owner struct {
+	ID string
+}
+
+// initiator is who started a multipart upload.
+type initiator owner
+
+type commonPrefix struct {
+	Prefix string
+}
+
+// listBucket is a bucket in a ListBuckets response.
+type listBucket struct {
+	Name         string
+	CreationDate string
+}
+
+type locationResponse struct {
+	XMLName  xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ LocationConstraint"`
+	Location string   `xml:",chardata"`
+}
+
+type policyStatus struct {
+	XMLName  xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ PolicyStatus"`
+	IsPublic string
+}
+
+type initiateMultipartUploadResponse struct {
+	XMLName xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ InitiateMultipartUploadResult"`
+
+	Bucket   string
+	Key      string
+	UploadID string `xml:"UploadId"`
+}
+
 type grantee struct {
-	XMLNS       string `xml:"xmlns:xsi,attr"`
-	XMLXSI      string `xml:"xsi:type,attr"`
-	Type        string `xml:"Type"`
-	ID          string `xml:"ID,omitempty"`
-	DisplayName string `xml:"DisplayName,omitempty"`
-	URI         string `xml:"URI,omitempty"`
+	XMLNS  string `xml:"xmlns:xsi,attr"`
+	XMLXSI string `xml:"xsi:type,attr"`
+	Type   string `xml:"Type"`
+	ID     string `xml:"ID,omitempty"`
+	URI    string `xml:"URI,omitempty"`
 }
 
 type grant struct {
@@ -49,23 +83,23 @@ type grant struct {
 }
 
 type accessControlPolicy struct {
-	XMLName           xml.Name  `xml:"AccessControlPolicy"`
-	XMLNS             string    `xml:"xmlns,attr,omitempty"`
-	Owner             cmd.Owner `xml:"Owner"`
+	XMLName           xml.Name `xml:"AccessControlPolicy"`
+	XMLNS             string   `xml:"xmlns,attr,omitempty"`
+	Owner             owner    `xml:"Owner"`
 	AccessControlList struct {
 		Grants []grant `xml:"Grant"`
 	} `xml:"AccessControlList"`
 }
 
-// listPartsResponse is cmd.ListPartsResponse with the upload's checksums.
+// listPartsResponse is the response of ListParts.
 type listPartsResponse struct {
 	XMLName xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ ListPartsResult"`
 
 	Bucket               string
 	Key                  string
 	UploadID             string `xml:"UploadId"`
-	Initiator            cmd.Initiator
-	Owner                cmd.Owner
+	Initiator            initiator
+	Owner                owner
 	StorageClass         string
 	ChecksumAlgorithm    string `xml:",omitempty"`
 	ChecksumType         string `xml:",omitempty"`
@@ -76,7 +110,7 @@ type listPartsResponse struct {
 	Parts                []listPart `xml:"Part"`
 }
 
-// listPart is cmd.Part with its checksum, if it has one.
+// listPart is a part in a ListParts response, with its checksum if it has one.
 type listPart struct {
 	PartNumber   int
 	LastModified string
@@ -85,7 +119,7 @@ type listPart struct {
 	*checksumValues
 }
 
-// listMultipartUploadsResponse is cmd.ListMultipartUploadsResponse with the uploads' checksums.
+// listMultipartUploadsResponse is the response of ListMultipartUploads.
 type listMultipartUploadsResponse struct {
 	XMLName xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ ListMultipartUploadsResult"`
 
@@ -100,23 +134,24 @@ type listMultipartUploadsResponse struct {
 	MaxUploads         int
 	IsTruncated        bool
 	Uploads            []listUpload `xml:"Upload"`
-	CommonPrefixes     []cmd.CommonPrefix
+	CommonPrefixes     []commonPrefix
 }
 
-// listUpload is cmd.Upload with the algorithm and type of its checksums, if it has them.
+// listUpload is an upload in a ListMultipartUploads response, with the algorithm and type of
+// its checksums if it has them.
 type listUpload struct {
 	Key               string
 	UploadID          string `xml:"UploadId"`
-	Initiator         cmd.Initiator
-	Owner             cmd.Owner
+	Initiator         initiator
+	Owner             owner
 	StorageClass      string
 	Initiated         string
 	ChecksumAlgorithm string `xml:",omitempty"`
 	ChecksumType      string `xml:",omitempty"`
 }
 
-// completeMultipartUploadResponse is cmd.CompleteMultipartUploadResponse with the object's
-// checksum, if it has one.
+// completeMultipartUploadResponse is the response of CompleteMultipartUpload, with the object's
+// checksum if it has one.
 type completeMultipartUploadResponse struct {
 	XMLName  xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ CompleteMultipartUploadResult"`
 	Location string
@@ -126,7 +161,8 @@ type completeMultipartUploadResponse struct {
 	*checksumElements
 }
 
-// copyObjectPartResponse is cmd.CopyObjectPartResponse with the part's checksum, if it has one.
+// copyObjectPartResponse is the response of UploadPartCopy, with the part's checksum if it has
+// one.
 type copyObjectPartResponse struct {
 	XMLName      xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ CopyPartResult"`
 	LastModified string
@@ -134,7 +170,7 @@ type copyObjectPartResponse struct {
 	*checksumValues
 }
 
-// copyObjectResponse is cmd.CopyObjectResponse with the copy's checksum, if it has one.
+// copyObjectResponse is the response of CopyObject, with the copy's checksum if it has one.
 type copyObjectResponse struct {
 	XMLName      xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ CopyObjectResult"`
 	LastModified string
@@ -142,7 +178,7 @@ type copyObjectResponse struct {
 	*checksumElements
 }
 
-// listObjectsResponse is cmd.ListObjectsResponse with objects that have checksums.
+// listObjectsResponse is the response of ListObjects.
 type listObjectsResponse struct {
 	XMLName xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ ListBucketResult"`
 
@@ -154,11 +190,11 @@ type listObjectsResponse struct {
 	Delimiter      string `xml:"Delimiter,omitempty"`
 	IsTruncated    bool
 	Contents       []listObject
-	CommonPrefixes []cmd.CommonPrefix
+	CommonPrefixes []commonPrefix
 	EncodingType   string `xml:"EncodingType,omitempty"`
 }
 
-// listObject is cmd.Object with a checksum and without user metadata.
+// listObject is an object in a listing, with its checksum if it has one.
 type listObject struct {
 	Key               string
 	LastModified      string
@@ -166,11 +202,11 @@ type listObject struct {
 	ChecksumAlgorithm string `xml:",omitempty"`
 	ChecksumType      string `xml:",omitempty"`
 	Size              int64
-	Owner             cmd.Owner
+	Owner             owner
 	StorageClass      string
 }
 
-// listObjectsV2Response is cmd.ListObjectsV2Response with objects whose owner is optional.
+// listObjectsV2Response is the response of ListObjectsV2, whose objects' owner is optional.
 type listObjectsV2Response struct {
 	XMLName xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ ListBucketResult"`
 
@@ -184,7 +220,7 @@ type listObjectsV2Response struct {
 	Delimiter             string `xml:"Delimiter,omitempty"`
 	IsTruncated           bool
 	Contents              []listObjectsV2Object
-	CommonPrefixes        []cmd.CommonPrefix
+	CommonPrefixes        []commonPrefix
 	EncodingType          string `xml:"EncodingType,omitempty"`
 }
 
@@ -196,12 +232,11 @@ type listObjectsV2Object struct {
 	ChecksumAlgorithm string `xml:",omitempty"`
 	ChecksumType      string `xml:",omitempty"`
 	Size              int64
-	Owner             *cmd.Owner `xml:",omitempty"`
+	Owner             *owner `xml:",omitempty"`
 	StorageClass      string
 }
 
-// listVersionsResponse is cmd.ListVersionsResponse whose delete markers only contain the
-// elements S3 returns for them.
+// listVersionsResponse is the response of ListObjectVersions.
 type listVersionsResponse struct {
 	XMLName xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ ListVersionsResult"`
 
@@ -214,15 +249,23 @@ type listVersionsResponse struct {
 	MaxKeys             int
 	Delimiter           string `xml:"Delimiter,omitempty"`
 	IsTruncated         bool
-	CommonPrefixes      []cmd.CommonPrefix
+	CommonPrefixes      []commonPrefix
 	Versions            []objectVersion
 	EncodingType        string `xml:"EncodingType,omitempty"`
 }
 
-// objectVersion is cmd.ObjectVersion with a checksum that is encoded as a Version or DeleteMarker
-// element containing only the elements S3 returns for it.
+// objectVersion is a version or delete marker in a ListObjectVersions response. It's encoded as a
+// Version or DeleteMarker element containing only the elements S3 returns for it.
 type objectVersion struct {
-	cmd.ObjectVersion
+	Key               string
+	LastModified      string
+	ETag              string
+	Size              int64
+	Owner             owner
+	StorageClass      string
+	IsLatest          bool
+	VersionID         string
+	IsDeleteMarker    bool
 	ChecksumAlgorithm string
 	ChecksumType      string
 }
@@ -234,7 +277,7 @@ func (o objectVersion) MarshalXML(e *xml.Encoder, start xml.StartElement) error 
 		VersionID    string `xml:"VersionId"`
 		IsLatest     bool
 		LastModified string
-		Owner        cmd.Owner
+		Owner        owner
 	}
 	marker := deleteMarker{
 		Key:          o.Key,
@@ -261,34 +304,34 @@ func (o objectVersion) MarshalXML(e *xml.Encoder, start xml.StartElement) error 
 		ChecksumType      string `xml:",omitempty"`
 		Size              int64
 		StorageClass      string
-		Owner             cmd.Owner
+		Owner             owner
 	}{o.Key, o.VersionID, o.IsLatest, o.LastModified, o.ETag, o.ChecksumAlgorithm, o.ChecksumType, o.Size, o.StorageClass, o.Owner}, start)
 }
 
-// listBucketsResponse is cmd.ListBucketsResponse with pagination.
+// listBucketsResponse is the response of ListBuckets.
 type listBucketsResponse struct {
 	XMLName xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ ListAllMyBucketsResult"`
 
-	Owner   cmd.Owner
+	Owner   owner
 	Buckets struct {
-		Buckets []cmd.Bucket `xml:"Bucket"`
+		Buckets []listBucket `xml:"Bucket"`
 	}
 	ContinuationToken string `xml:"ContinuationToken,omitempty"`
 	Prefix            string `xml:"Prefix,omitempty"`
 }
 
 // listBucketsWithAttributionResponse is the response of Storj's ListBucketsWithAttribution
-// extension, which is cmd.ListBucketsResponse with each bucket's attribution.
+// extension, which is ListBuckets's response with each bucket's attribution.
 type listBucketsWithAttributionResponse struct {
 	XMLName xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ ListAllMyBucketsResult"`
 
-	Owner   cmd.Owner
+	Owner   owner
 	Buckets struct {
 		Buckets []bucketWithAttribution `xml:"Bucket"`
 	}
 }
 
-// bucketWithAttribution is cmd.Bucket with its attribution.
+// bucketWithAttribution is listBucket with its attribution.
 type bucketWithAttribution struct {
 	Name         string
 	CreationDate string
@@ -331,13 +374,16 @@ func newTaggingResponse(t *tags.Tags) taggingResponse {
 	return resp
 }
 
-// postResponse is cmd.PostResponse with a namespace.
+// postResponse is the response of a POST upload that asks for status 201.
 type postResponse struct {
-	XMLName xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ PostResponse"`
-	cmd.PostResponse
+	XMLName  xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ PostResponse"`
+	Bucket   string
+	Key      string
+	ETag     string
+	Location string
 }
 
-// deleteError is cmd.DeleteError in S3's element order. Like S3, it reports the VersionId of a
+// deleteError is an error in a DeleteObjects response, in S3's element order. Like S3, it reports the VersionId of a
 // request that had one, even an empty one, so a nil VersionID is omitted but a pointer to an
 // empty string isn't.
 type deleteError struct {
@@ -355,7 +401,7 @@ type deletedObject struct {
 	DeleteMarkerVersionID string `xml:"DeleteMarkerVersionId,omitempty"`
 }
 
-// deleteObjectsResponse is cmd.DeleteObjectsResponse with deletedObject and deleteError entries.
+// deleteObjectsResponse is the response of DeleteObjects.
 type deleteObjectsResponse struct {
 	XMLName xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ DeleteResult"`
 
