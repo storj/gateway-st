@@ -773,6 +773,21 @@
   description: A specified destination ARN does not exist or is not well-formed. Verify the destination ARN.
   http_status: 400
 
+- name: BucketAlreadyExists
+  code: BucketAlreadyExists
+  description: The requested bucket name is not available. The bucket namespace is shared by all users of the system. Please select a different name and try again.
+  http_status: 409
+
+- name: BucketNotEmpty
+  code: BucketNotEmpty
+  description: The bucket you tried to delete is not empty
+  http_status: 409
+
+- name: ClientDisconnected
+  code: ClientDisconnected
+  description: Client disconnected before response was ready
+  http_status: 499
+
 - name: EventNotification
   code: InvalidArgument
   description: A specified event is not supported for notifications.
@@ -792,6 +807,46 @@
   code: InvalidArgument
   description: Cannot specify more than one suffix rule in a filter.
   http_status: 400
+
+- name: IncompleteBody
+  code: IncompleteBody
+  description: You did not provide the number of bytes specified by the Content-Length HTTP header.
+  http_status: 400
+
+- name: InvalidBucketName
+  code: InvalidBucketName
+  description: The specified bucket is not valid.
+  http_status: 400
+
+- name: InvalidPart
+  code: InvalidPart
+  description: 'One or more of the specified parts could not be found.  The part may not have been uploaded, or the specified entity tag may not match the part''s entity tag.'
+  http_status: 400
+
+- name: KeyTooLongError
+  code: KeyTooLongError
+  description: Your key is too long
+  http_status: 400
+
+- name: NoSuchBucket
+  code: NoSuchBucket
+  description: The specified bucket does not exist
+  http_status: 404
+
+- name: NoSuchTagSet
+  code: NoSuchTagSet
+  description: The TagSet does not exist
+  http_status: 404
+
+- name: ObjectLockConfigurationNotFound
+  code: ObjectLockConfigurationNotFoundError
+  description: Object Lock configuration does not exist for this bucket
+  http_status: 404
+
+- name: OperationTimedOut
+  code: RequestTimeout
+  description: A timeout occurred while trying to lock a resource, please reduce your request rate
+  http_status: 503
 
 - name: OverlappingConfigs
   code: InvalidArgument

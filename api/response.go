@@ -43,7 +43,6 @@ import (
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/cmd"
 	"storj.io/minio/cmd/logger"
 )
 
@@ -215,7 +214,8 @@ func (api *API) errorResponse(r *http.Request, err, fallbackErr error) (resp api
 
 	// Like minio's handlers, whatever failed when the client went away is reported as that.
 	if errors.Is(r.Context().Err(), context.Canceled) {
-		return minioAPIErrorResponse(cmd.ErrClientDisconnected)
+		resp, _ := apierr.CodeClientDisconnected.ToResponse()
+		return resp
 	}
 
 	resp, matched := errToResponse(err)
@@ -239,12 +239,6 @@ func (api *API) setRetryAfter(w http.ResponseWriter, resp apierr.Response) {
 	}
 	seconds := int64(math.Ceil(api.config.SlowDownRetryAfter.Seconds()))
 	w.Header().Set(xhttp.RetryAfter, strconv.FormatInt(seconds, 10))
-}
-
-// minioAPIErrorResponse returns the response of a minio API error code.
-func minioAPIErrorResponse(code cmd.APIErrorCode) apierr.Response {
-	apiErr := cmd.GetAPIError(code)
-	return apierr.Response{Code: apiErr.Code, Description: apiErr.Description, HTTPStatusCode: apiErr.HTTPStatusCode}
 }
 
 // errorXML is the XML body of an S3 error response.
@@ -365,15 +359,6 @@ func errToResponse(err error) (resp apierr.Response, matched bool) {
 		}, true
 	}
 
-	if provider := cmd.APIErrorProvider(nil); errors.As(err, &provider) {
-		apiErr := provider.ToAPIError()
-		return apierr.Response{
-			Code:           apiErr.Code,
-			Description:    apiErr.Description,
-			HTTPStatusCode: apiErr.HTTPStatusCode,
-		}, true
-	}
-
 	if code := apierr.Code(0); errors.As(err, &code) {
 		var ok bool
 		resp, ok = code.ToResponse()
@@ -422,13 +407,8 @@ func errToResponse(err error) (resp apierr.Response, matched bool) {
 		return apierr.Response{}, false
 	}
 
-	// MinIO's NoSuchUpload message differs from S3's.
-	if errors.As(err, new(objectlayer.InvalidUploadID)) {
-		return apierr.CodeNoSuchUpload.ToResponse()
-	}
-
-	if code, ok := minioErrToAPIErrorCode(err); ok {
-		resp := minioAPIErrorResponse(code)
+	if code, ok := objectLayerErrToCode(err); ok {
+		resp, _ := code.ToResponse()
 		// Keep the object layer's explanation where the generic message would lose it.
 		if e := (objectlayer.NotImplemented{}); errors.As(err, &e) && e.Message != "" {
 			resp.Description = e.Message
@@ -442,13 +422,13 @@ func errToResponse(err error) (resp apierr.Response, matched bool) {
 	}
 
 	if errors.As(err, new(incompleteBodyError)) {
-		return minioAPIErrorResponse(cmd.ErrIncompleteBody), true
+		return apierr.CodeIncompleteBody.ToResponse()
 	}
 
 	// miniogw returns these unchanged when a satellite or storage node request is canceled or
 	// times out, which minio's handlers report as a timeout.
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return minioAPIErrorResponse(cmd.ErrOperationTimedOut), true
+		return apierr.CodeOperationTimedOut.ToResponse()
 	}
 
 	// io.EOF isn't mapped here, because the object layer can return it too. Handlers that decode an
@@ -460,55 +440,55 @@ func errToResponse(err error) (resp apierr.Response, matched bool) {
 	return apierr.Response{}, false
 }
 
-// minioErrToAPIErrorCode maps the object layer's errors to MinIO API error codes.
-func minioErrToAPIErrorCode(err error) (cmd.APIErrorCode, bool) {
+// objectLayerErrToCode maps the object layer's errors to error codes.
+func objectLayerErrToCode(err error) (apierr.Code, bool) {
 	switch {
 	case errors.As(err, new(objectlayer.BucketNameInvalid)):
-		return cmd.ErrInvalidBucketName, true
+		return apierr.CodeInvalidBucketName, true
 	case errors.As(err, new(objectlayer.BucketNotFound)):
-		return cmd.ErrNoSuchBucket, true
+		return apierr.CodeNoSuchBucket, true
 	case errors.As(err, new(objectlayer.BucketNotEmpty)):
-		return cmd.ErrBucketNotEmpty, true
+		return apierr.CodeBucketNotEmpty, true
 	case errors.As(err, new(objectlayer.BucketAlreadyExists)):
-		return cmd.ErrBucketAlreadyExists, true
+		return apierr.CodeBucketAlreadyExists, true
 	case errors.As(err, new(objectlayer.BucketTaggingNotFound)):
-		return cmd.ErrBucketTaggingNotFound, true
+		return apierr.CodeNoSuchTagSet, true
 	case errors.As(err, new(objectlayer.BucketObjectLockConfigNotFound)):
-		return cmd.ErrObjectLockConfigurationNotFound, true
+		return apierr.CodeObjectLockConfigurationNotFound, true
 	case errors.As(err, new(objectlayer.ObjectNotFound)):
-		return cmd.ErrNoSuchKey, true
+		return apierr.CodeNoSuchKey, true
 	case errors.As(err, new(objectlayer.VersionNotFound)):
-		return cmd.ErrNoSuchVersion, true
+		return apierr.CodeNoSuchVersion, true
 	case errors.As(err, new(objectlayer.ObjectNameInvalid)):
 		// MinIO uses XMinioInvalidObjectName, which isn't an S3 code.
-		return cmd.ErrInvalidArgument, true
+		return apierr.CodeInvalidArgument, true
 	case errors.As(err, new(objectlayer.ObjectNameTooLong)):
-		return cmd.ErrKeyTooLongError, true
+		return apierr.CodeKeyTooLongError, true
 	case errors.As(err, new(objectlayer.ObjectTooLarge)):
-		return cmd.ErrEntityTooLarge, true
+		return apierr.CodeEntityTooLarge, true
 	case errors.As(err, new(objectlayer.ObjectTooSmall)), errors.As(err, new(objectlayer.PartTooSmall)):
-		return cmd.ErrEntityTooSmall, true
+		return apierr.CodeEntityTooSmall, true
 	case errors.As(err, new(objectlayer.PrefixAccessDenied)):
-		return cmd.ErrAccessDenied, true
+		return apierr.CodeAccessDenied, true
 	case errors.As(err, new(objectlayer.MethodNotAllowed)):
-		return cmd.ErrMethodNotAllowed, true
+		return apierr.CodeMethodNotAllowed, true
 	case errors.As(err, new(objectlayer.IncompleteBody)):
-		return cmd.ErrIncompleteBody, true
+		return apierr.CodeIncompleteBody, true
 	case errors.As(err, new(objectlayer.NotImplemented)):
-		return cmd.ErrNotImplemented, true
+		return apierr.CodeNotImplemented, true
 	case errors.As(err, new(objectlayer.OperationTimedOut)):
-		return cmd.ErrOperationTimedOut, true
+		return apierr.CodeOperationTimedOut, true
 	case errors.As(err, new(objectlayer.InvalidUploadID)):
-		return cmd.ErrNoSuchUpload, true
+		return apierr.CodeNoSuchUpload, true
 	case errors.As(err, new(objectlayer.InvalidPart)):
-		return cmd.ErrInvalidPart, true
+		return apierr.CodeInvalidPart, true
 	case errors.As(err, new(objectlayer.InvalidRange)):
-		return cmd.ErrInvalidRange, true
+		return apierr.CodeInvalidRange, true
 	case errors.As(err, new(objectlayer.InvalidArgument)):
-		return cmd.ErrInvalidArgument, true
+		return apierr.CodeInvalidArgument, true
 	}
 
-	return 0, false
+	return apierr.CodeNone, false
 }
 
 func generateListObjectsResponse(bucketName string, params listObjectsParams, listInfo objectlayer.ListObjectsInfo) listObjectsResponse {

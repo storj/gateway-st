@@ -17,8 +17,11 @@ const (
 	CodeAuthorizationQueryParameters
 	CodeBadDigest
 	CodeBadRequest
+	CodeBucketAlreadyExists
+	CodeBucketNotEmpty
 	CodeChecksumMismatch
 	CodeChecksumsUnsupported
+	CodeClientDisconnected
 	CodeContentLengthWithTransferEncoding
 	CodeContentMD5Mismatch
 	CodeContentSHA256Mismatch
@@ -43,11 +46,13 @@ const (
 	CodeHeaderNotValidForPart
 	CodeIllegalCopyHeader
 	CodeIllegalVersioningConfiguration
+	CodeIncompleteBody
 	CodeIncorrectContinuationToken
 	CodeInternal
 	CodeInvalidAccessKeyID
 	CodeInvalidArgument
 	CodeInvalidAttributeName
+	CodeInvalidBucketName
 	CodeInvalidChecksumAlgorithm
 	CodeInvalidChunkSize
 	CodeInvalidContentMD5
@@ -69,6 +74,7 @@ const (
 	CodeInvalidMaxUploads
 	CodeInvalidMaxUploadsValue
 	CodeInvalidMetadataDirective
+	CodeInvalidPart
 	CodeInvalidPartChecksum
 	CodeInvalidPartNumber
 	CodeInvalidPartNumberArgument
@@ -89,6 +95,7 @@ const (
 	CodeInvalidVersionID
 	CodeKMSKeyWithoutKMSEncryption
 	CodeKeyMustBeSpecified
+	CodeKeyTooLongError
 	CodeListObjectsContinuationToken
 	CodeListObjectsStartAfter
 	CodeListObjectsV2Marker
@@ -122,16 +129,20 @@ const (
 	CodeMultipleWORMModes
 	CodeMultipleWORMRetentionDates
 	CodeNegativeExpires
+	CodeNoSuchBucket
 	CodeNoSuchCORSConfiguration
 	CodeNoSuchKey
 	CodeNoSuchObjectLockConfiguration
+	CodeNoSuchTagSet
 	CodeNoSuchUpload
 	CodeNoSuchVersion
 	CodeNoSuchWebsiteConfiguration
 	CodeNotImplemented
+	CodeObjectLockConfigurationNotFound
 	CodeObjectLockConfigurationPresent
 	CodeObjectLockHeadersRequiredTogether
 	CodeOperationNotSupported
+	CodeOperationTimedOut
 	CodeOverlappingConfigs
 	CodeOverlappingFilterNotification
 	CodePartNumberWithoutUploadID
@@ -225,6 +236,16 @@ var codeToResponse = map[Code]Response{
 		Description:    "400 BadRequest",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
+	CodeBucketAlreadyExists: {
+		Code:           "BucketAlreadyExists",
+		Description:    "The requested bucket name is not available. The bucket namespace is shared by all users of the system. Please select a different name and try again.",
+		HTTPStatusCode: 409,
+	},
+	CodeBucketNotEmpty: {
+		Code:           "BucketNotEmpty",
+		Description:    "The bucket you tried to delete is not empty",
+		HTTPStatusCode: 409,
+	},
 	CodeChecksumMismatch: {
 		Code:           "BadDigest",
 		Description:    "The checksum value you specified did not match what we received.",
@@ -234,6 +255,11 @@ var codeToResponse = map[Code]Response{
 		Code:           "NotImplemented",
 		Description:    "Checksum options are not supported at this time.",
 		HTTPStatusCode: http.StatusNotImplemented,
+	},
+	CodeClientDisconnected: {
+		Code:           "ClientDisconnected",
+		Description:    "Client disconnected before response was ready",
+		HTTPStatusCode: 499,
 	},
 	CodeContentLengthWithTransferEncoding: {
 		Code:           "InvalidRequest",
@@ -355,6 +381,11 @@ var codeToResponse = map[Code]Response{
 		Description:    "The Versioning element must be specified",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
+	CodeIncompleteBody: {
+		Code:           "IncompleteBody",
+		Description:    "You did not provide the number of bytes specified by the Content-Length HTTP header.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
 	CodeIncorrectContinuationToken: {
 		Code:           "InvalidArgument",
 		Description:    "The continuation token provided is incorrect",
@@ -378,6 +409,11 @@ var codeToResponse = map[Code]Response{
 	CodeInvalidAttributeName: {
 		Code:           "InvalidArgument",
 		Description:    "Invalid attribute name specified.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeInvalidBucketName: {
+		Code:           "InvalidBucketName",
+		Description:    "The specified bucket is not valid.",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
 	CodeInvalidChecksumAlgorithm: {
@@ -485,6 +521,11 @@ var codeToResponse = map[Code]Response{
 		Description:    "Unknown metadata directive.",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
+	CodeInvalidPart: {
+		Code:           "InvalidPart",
+		Description:    "One or more of the specified parts could not be found.  The part may not have been uploaded, or the specified entity tag may not match the part's entity tag.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
 	CodeInvalidPartChecksum: {
 		Code:           "InvalidArgument",
 		Description:    "Invalid Base64 or multiple checksums present in request",
@@ -583,6 +624,11 @@ var codeToResponse = map[Code]Response{
 	CodeKeyMustBeSpecified: {
 		Code:           "InvalidRequest",
 		Description:    "A key must be specified",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeKeyTooLongError: {
+		Code:           "KeyTooLongError",
+		Description:    "Your key is too long",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
 	CodeListObjectsContinuationToken: {
@@ -750,6 +796,11 @@ var codeToResponse = map[Code]Response{
 		Description:    "X-Amz-Expires must be non-negative",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
+	CodeNoSuchBucket: {
+		Code:           "NoSuchBucket",
+		Description:    "The specified bucket does not exist",
+		HTTPStatusCode: http.StatusNotFound,
+	},
 	CodeNoSuchCORSConfiguration: {
 		Code:           "NoSuchCORSConfiguration",
 		Description:    "The CORS configuration does not exist",
@@ -763,6 +814,11 @@ var codeToResponse = map[Code]Response{
 	CodeNoSuchObjectLockConfiguration: {
 		Code:           "NoSuchObjectLockConfiguration",
 		Description:    "The specified object does not have a ObjectLock configuration",
+		HTTPStatusCode: http.StatusNotFound,
+	},
+	CodeNoSuchTagSet: {
+		Code:           "NoSuchTagSet",
+		Description:    "The TagSet does not exist",
 		HTTPStatusCode: http.StatusNotFound,
 	},
 	CodeNoSuchUpload: {
@@ -785,6 +841,11 @@ var codeToResponse = map[Code]Response{
 		Description:    "A header you provided implies functionality that is not implemented",
 		HTTPStatusCode: http.StatusNotImplemented,
 	},
+	CodeObjectLockConfigurationNotFound: {
+		Code:           "ObjectLockConfigurationNotFoundError",
+		Description:    "Object Lock configuration does not exist for this bucket",
+		HTTPStatusCode: http.StatusNotFound,
+	},
 	CodeObjectLockConfigurationPresent: {
 		Code:           "InvalidBucketState",
 		Description:    "An Object Lock configuration is present on this bucket, so the versioning state cannot be changed.",
@@ -799,6 +860,11 @@ var codeToResponse = map[Code]Response{
 		Code:           "NotImplemented",
 		Description:    "The specified operation is not supported.",
 		HTTPStatusCode: http.StatusNotImplemented,
+	},
+	CodeOperationTimedOut: {
+		Code:           "RequestTimeout",
+		Description:    "A timeout occurred while trying to lock a resource, please reduce your request rate",
+		HTTPStatusCode: 503,
 	},
 	CodeOverlappingConfigs: {
 		Code:           "InvalidArgument",

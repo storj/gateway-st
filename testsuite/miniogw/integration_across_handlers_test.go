@@ -1160,7 +1160,8 @@ func TestAnswersAcrossHandlers(t *testing.T) {
 			{name: "ListMultipartUploads", request: sameAnswerRequest{path: "/" + bucket, query: query("uploads", "")}, differs: uploadLimit},
 			{name: "GetObjectLockConfiguration", request: sameAnswerRequest{path: "/" + locked, query: query("object-lock", "")}},
 			{name: "GetObjectLockConfiguration without lock", request: sameAnswerRequest{path: "/" + bucket, query: query("object-lock", "")}},
-			{name: "GetBucketNotification", request: sameAnswerRequest{path: "/" + bucket, query: query("notification", "")}},
+			// The API keys don't allow bucket notifications.
+			{name: "GetBucketNotification", request: sameAnswerRequest{path: "/" + bucket, query: query("notification", "")}, differs: accessDeniedMessage},
 			{name: "ListBuckets like rclone", request: sameAnswerRequest{path: "/", query: query("x-id", "ListBuckets")}},
 			{name: "ListBuckets with attribution", request: sameAnswerRequest{path: "/", query: query("attribution", "")}, differs: answerDifferences{
 				// The api package answers an empty attribution for buckets without one, which
