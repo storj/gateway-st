@@ -16,7 +16,6 @@ import (
 
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
-	objectlock "storj.io/minio/pkg/bucket/object/lock"
 )
 
 func TestGetChecksumMismatchFromErrorPriority(t *testing.T) {
@@ -151,11 +150,9 @@ func TestErrorResponsesLikeS3(t *testing.T) {
 	require.Equal(t, "1025", resp.Size)
 	require.Equal(t, "1024", resp.MaxSizeAllowed)
 
-	for _, err := range []error{apierr.CodeMalformedXML, objectlock.ErrMalformedXML} {
-		resp, ok = errToResponse(err)
-		require.True(t, ok)
-		require.Equal(t, "The XML you provided was not well-formed or did not validate against our published schema", resp.Description)
-	}
+	resp, ok = errToResponse(apierr.CodeMalformedXML)
+	require.True(t, ok)
+	require.Equal(t, "The XML you provided was not well-formed or did not validate against our published schema", resp.Description)
 
 	resp, ok = errToResponse(apierr.CodeMissingContentMD5)
 	require.True(t, ok)

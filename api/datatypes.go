@@ -22,12 +22,11 @@ package api
 
 import (
 	"encoding/xml"
+	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/pkg/tags"
 )
 
 // s3XMLNS is the XML namespace of S3 responses.
@@ -352,25 +351,26 @@ type license struct {
 	Key       string `xml:",omitempty"`
 }
 
-// taggingResponse is tags.Tags with a namespace and its tags sorted by key. tags.Tags encodes
-// them in map order.
+// taggingResponse is the response of GetBucketTagging and GetObjectTagging, with the tags sorted
+// by key.
 type taggingResponse struct {
 	XMLName xml.Name `xml:"Tagging"`
 	XMLNS   string   `xml:"xmlns,attr"`
 	TagSet  struct {
-		Tags []tags.Tag `xml:"Tag"`
+		Tags []tagXML `xml:"Tag"`
 	}
 }
 
-func newTaggingResponse(t *tags.Tags) taggingResponse {
+type tagXML struct {
+	Key   string
+	Value string
+}
+
+func newTaggingResponse(tags objectlayer.Tags) taggingResponse {
 	resp := taggingResponse{XMLNS: s3XMLNS}
-	if t == nil || t.TagSet == nil {
-		return resp
+	for _, key := range slices.Sorted(maps.Keys(tags)) {
+		resp.TagSet.Tags = append(resp.TagSet.Tags, tagXML{Key: key, Value: tags[key]})
 	}
-	for key, value := range t.ToMap() {
-		resp.TagSet.Tags = append(resp.TagSet.Tags, tags.Tag{Key: key, Value: value})
-	}
-	slices.SortFunc(resp.TagSet.Tags, func(a, b tags.Tag) int { return strings.Compare(a.Key, b.Key) })
 	return resp
 }
 
@@ -420,7 +420,7 @@ type objectRetentionResponse struct {
 // newObjectRetentionResponse encodes r's RetainUntilDate in milliseconds, like S3.
 func newObjectRetentionResponse(r *objectlayer.ObjectRetention) objectRetentionResponse {
 	resp := objectRetentionResponse{Mode: r.Mode}
-	if date := r.RetainUntilDate.Time; !date.IsZero() {
+	if date := r.RetainUntilDate; !date.IsZero() {
 		resp.RetainUntilDate = roundUpRetainUntil(date).UTC().Format(iso8601Milli)
 	}
 	return resp

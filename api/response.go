@@ -45,10 +45,6 @@ import (
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/minio/cmd"
 	"storj.io/minio/cmd/logger"
-	objectlock "storj.io/minio/pkg/bucket/object/lock"
-	"storj.io/minio/pkg/bucket/versioning"
-	"storj.io/minio/pkg/event"
-	"storj.io/minio/pkg/tags"
 )
 
 const (
@@ -412,18 +408,10 @@ func errToResponse(err error) (resp apierr.Response, matched bool) {
 		return apierr.Response{}, false
 	}
 
-	if tagsErr := tags.Error(nil); errors.As(err, &tagsErr) {
+	if tagErr := (tagError{}); errors.As(err, &tagErr) {
 		return apierr.Response{
-			Code:           tagsErr.Code(),
-			Description:    tagsErr.Error(),
-			HTTPStatusCode: http.StatusBadRequest,
-		}, true
-	}
-
-	if versioningErr := (versioning.Error{}); errors.As(err, &versioningErr) {
-		return apierr.Response{
-			Code:           "IllegalVersioningConfigurationException",
-			Description:    "Versioning configuration specified in the request is invalid. (" + versioningErr.Error() + ")",
+			Code:           tagErr.Code(),
+			Description:    tagErr.Error(),
 			HTTPStatusCode: http.StatusBadRequest,
 		}, true
 	}
@@ -432,21 +420,6 @@ func errToResponse(err error) (resp apierr.Response, matched bool) {
 	// request body is the client's fault.
 	if e := (objectlayer.IncompleteBody{}); errors.As(err, &e) && e.Err != nil && !errors.As(e.Err, new(incompleteBodyError)) {
 		return apierr.Response{}, false
-	}
-
-	// MinIO's MalformedXML message differs from S3's.
-	if errors.Is(err, objectlock.ErrMalformedXML) || errors.Is(err, objectlock.ErrMalformedBucketObjectConfig) {
-		return apierr.CodeMalformedXML.ToResponse()
-	}
-
-	// MinIO's messages for these object lock errors differ from S3's.
-	switch {
-	case errors.Is(err, objectlock.ErrInvalidRetentionPeriod):
-		return apierr.CodeDefaultRetentionPeriodNotPositive.ToResponse()
-	case errors.Is(err, objectlock.ErrRetentionPeriodTooLarge):
-		return apierr.CodeDefaultRetentionPeriodTooLarge.ToResponse()
-	case errors.Is(err, objectlock.ErrPastObjectLockRetainDate):
-		return apierr.CodeRetainUntilDateInPast.ToResponse()
 	}
 
 	// MinIO's NoSuchUpload message differs from S3's.
@@ -487,8 +460,7 @@ func errToResponse(err error) (resp apierr.Response, matched bool) {
 	return apierr.Response{}, false
 }
 
-// minioErrToAPIErrorCode maps the object layer, object lock and event notification
-// configuration errors to MinIO API error codes.
+// minioErrToAPIErrorCode maps the object layer's errors to MinIO API error codes.
 func minioErrToAPIErrorCode(err error) (cmd.APIErrorCode, bool) {
 	switch {
 	case errors.As(err, new(objectlayer.BucketNameInvalid)):
@@ -534,50 +506,9 @@ func minioErrToAPIErrorCode(err error) (cmd.APIErrorCode, bool) {
 		return cmd.ErrInvalidRange, true
 	case errors.As(err, new(objectlayer.InvalidArgument)):
 		return cmd.ErrInvalidArgument, true
-	case errors.Is(err, objectlock.ErrInvalidRetentionDate):
-		return cmd.ErrInvalidRetentionDate, true
-	case errors.Is(err, objectlock.ErrPastObjectLockRetainDate):
-		return cmd.ErrPastObjectLockRetainDate, true
-	case errors.Is(err, objectlock.ErrUnknownWORMModeDirective):
-		return cmd.ErrUnknownWORMModeDirective, true
-	case errors.Is(err, objectlock.ErrObjectLockInvalidHeaders):
-		return cmd.ErrObjectLockInvalidHeaders, true
-	case errors.Is(err, objectlock.ErrInvalidRetentionPeriod):
-		return cmd.ErrInvalidRetentionPeriod, true
-	case errors.Is(err, objectlock.ErrRetentionPeriodTooLarge):
-		return cmd.ErrRetentionPeriodTooLarge, true
-	}
-
-	switch {
-	case errorAs[*event.ErrInvalidEventName](err):
-		return cmd.ErrEventNotification, true
-	case errorAs[*event.ErrInvalidARN](err), errorAs[*event.ErrARNNotFound](err):
-		return cmd.ErrARNNotification, true
-	case errorAs[*event.ErrUnknownRegion](err):
-		return cmd.ErrRegionNotification, true
-	case errorAs[*event.ErrInvalidFilterName](err):
-		return cmd.ErrFilterNameInvalid, true
-	case errorAs[*event.ErrFilterNamePrefix](err):
-		return cmd.ErrFilterNamePrefix, true
-	case errorAs[*event.ErrFilterNameSuffix](err):
-		return cmd.ErrFilterNameSuffix, true
-	case errorAs[*event.ErrInvalidFilterValue](err):
-		return cmd.ErrFilterValueInvalid, true
-	case errorAs[*event.ErrDuplicateEventName](err):
-		return cmd.ErrOverlappingConfigs, true
-	case errorAs[*event.ErrDuplicateQueueConfiguration](err), errorAs[*event.ErrDuplicateTopicConfiguration](err):
-		return cmd.ErrOverlappingFilterNotification, true
-	case errorAs[*event.ErrUnsupportedConfiguration](err):
-		return cmd.ErrUnsupportedNotification, true
 	}
 
 	return 0, false
-}
-
-// errorAs reports whether err wraps an error of type T.
-func errorAs[T error](err error) bool {
-	var target T
-	return errors.As(err, &target)
 }
 
 func generateListObjectsResponse(bucketName string, params listObjectsParams, listInfo objectlayer.ListObjectsInfo) listObjectsResponse {
@@ -981,7 +912,7 @@ func setObjectHeaders(w http.ResponseWriter, objInfo objectlayer.ObjectInfo, ran
 		if strings.EqualFold(k, xhttp.AmzStorageClass) && v == defaultStorageClass {
 			continue
 		}
-		if lowerK == strings.ToLower(objectlock.AmzObjectLockRetainUntilDate) {
+		if lowerK == strings.ToLower(xhttp.AmzObjectLockRetainUntilDate) {
 			h.Set(k, formatRetainUntilHeader(v))
 			continue
 		}

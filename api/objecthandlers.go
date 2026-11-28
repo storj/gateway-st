@@ -45,8 +45,6 @@ import (
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
-	objectlock "storj.io/minio/pkg/bucket/object/lock"
-	"storj.io/minio/pkg/tags"
 )
 
 const (
@@ -228,11 +226,11 @@ func (api *API) PutObjectRetentionHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 	// S3 keeps the date in milliseconds.
-	retention.RetainUntilDate.Time = retention.RetainUntilDate.Truncate(time.Millisecond)
+	retention.RetainUntilDate = retention.RetainUntilDate.Truncate(time.Millisecond)
 
 	// if requesting governance bypass, object layer only removes the active
 	// retention if retention is nil.
-	governanceBypassSet := objectlock.IsObjectLockGovernanceBypassSet(r.Header)
+	governanceBypassSet := governanceBypassSet(r.Header)
 	if governanceBypassSet && retention.Mode == "" && retention.RetainUntilDate.IsZero() {
 		retention = nil
 	}
@@ -295,7 +293,7 @@ func (api *API) PutObjectTaggingHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	objInfo, err := api.objectAPI.PutObjectTags(ctx, bucketName, objectKey, tags.String(), objectlayer.ObjectOptions{
+	objInfo, err := api.objectAPI.PutObjectTags(ctx, bucketName, objectKey, encodeObjectTags(tags), objectlayer.ObjectOptions{
 		VersionID: versionID,
 	})
 	if err != nil {
@@ -621,7 +619,7 @@ func (api *API) PutObjectHandler(w http.ResponseWriter, r *http.Request) {
 
 	if retentionMode.Valid() {
 		if opts.Retention == nil {
-			opts.Retention = &objectlock.ObjectRetention{}
+			opts.Retention = &objectlayer.ObjectRetention{}
 		}
 		opts.Retention.Mode = retentionMode
 		opts.Retention.RetainUntilDate = retentionDate
@@ -1014,7 +1012,7 @@ func (api *API) GetObjectTaggingHandler(w http.ResponseWriter, r *http.Request) 
 		api.writeErrorResponse(w, r, err)
 		return
 	}
-	objTags, err := tags.ParseObjectTags(objectUserTags(objInfo))
+	objTags, err := parseObjectTags(objectUserTags(objInfo))
 	if err != nil {
 		api.writeErrorResponse(w, r, err)
 		return
@@ -1634,7 +1632,7 @@ func (api *API) DeleteObjectHandler(w http.ResponseWriter, r *http.Request) {
 
 	objInfo, err := api.objectAPI.DeleteObject(ctx, bucketName, objectKey, objectlayer.ObjectOptions{
 		VersionID:                 versionID,
-		BypassGovernanceRetention: objectlock.IsObjectLockGovernanceBypassSet(r.Header),
+		BypassGovernanceRetention: governanceBypassSet(r.Header),
 	})
 	if err != nil {
 		if !isDeletedNotFound(err) {
@@ -1831,7 +1829,7 @@ func (api *API) CopyObjectHandler(w http.ResponseWriter, r *http.Request) {
 		metadata[xhttp.AmzObjectTagging] = objTags
 	}
 
-	metadata = objectlock.FilterObjectLockMetadata(metadata, true, true)
+	removeObjectLockMetadata(metadata)
 	removeSensitiveMetadata(metadata)
 	srcInfo.UserDefined = metadata
 
@@ -1846,7 +1844,7 @@ func (api *API) CopyObjectHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if retentionMode.Valid() {
-		dstOpts.Retention = &objectlock.ObjectRetention{
+		dstOpts.Retention = &objectlayer.ObjectRetention{
 			Mode:            retentionMode,
 			RetainUntilDate: retentionDate,
 		}
@@ -2071,7 +2069,7 @@ func (api *API) CreateMultipartUploadHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if retentionMode.Valid() {
-		opts.Retention = &objectlock.ObjectRetention{
+		opts.Retention = &objectlayer.ObjectRetention{
 			Mode:            retentionMode,
 			RetainUntilDate: retentionDate,
 		}
@@ -2315,7 +2313,7 @@ func (api *API) CompleteMultipartUploadHandler(w http.ResponseWriter, r *http.Re
 		}
 	}
 
-	if objectlock.IsObjectLockRequested(r.Header) || objectlock.IsObjectLockGovernanceBypassSet(r.Header) {
+	if hasAnyHeader(r.Header, xhttp.AmzObjectLockMode, xhttp.AmzObjectLockRetainUntilDate, xhttp.AmzObjectLockLegalHold) || governanceBypassSet(r.Header) {
 		api.writeErrorResponse(w, r, apierr.CodeInvalidRequest)
 		return
 	}

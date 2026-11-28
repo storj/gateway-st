@@ -6,6 +6,7 @@ import "net/http"
 
 const (
 	CodeNone Code = iota
+	CodeARNNotification
 	CodeAccessControlListNotSupported
 	CodeAccessDenied
 	CodeAnonymousResponseHeaders
@@ -34,7 +35,11 @@ const (
 	CodeEmptyVersionIDMarker
 	CodeEntityTooLarge
 	CodeEntityTooSmall
+	CodeEventNotification
 	CodeExpiredPresignedRequest
+	CodeFilterNameInvalid
+	CodeFilterNamePrefix
+	CodeFilterNameSuffix
 	CodeHeaderNotValidForPart
 	CodeIllegalCopyHeader
 	CodeIllegalVersioningConfiguration
@@ -127,6 +132,8 @@ const (
 	CodeObjectLockConfigurationPresent
 	CodeObjectLockHeadersRequiredTogether
 	CodeOperationNotSupported
+	CodeOverlappingConfigs
+	CodeOverlappingFilterNotification
 	CodePartNumberWithoutUploadID
 	CodePostFormInvalidFileCount
 	CodePostFormMultipleKeyFields
@@ -163,6 +170,11 @@ const (
 )
 
 var codeToResponse = map[Code]Response{
+	CodeARNNotification: {
+		Code:           "InvalidArgument",
+		Description:    "A specified destination ARN does not exist or is not well-formed. Verify the destination ARN.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
 	CodeAccessControlListNotSupported: {
 		Code:           "AccessControlListNotSupported",
 		Description:    "The bucket does not allow ACLs",
@@ -303,10 +315,30 @@ var codeToResponse = map[Code]Response{
 		Description:    "Your proposed upload is smaller than the minimum allowed object size.",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
+	CodeEventNotification: {
+		Code:           "InvalidArgument",
+		Description:    "A specified event is not supported for notifications.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
 	CodeExpiredPresignedRequest: {
 		Code:           "AccessDenied",
 		Description:    "Request has expired",
 		HTTPStatusCode: http.StatusForbidden,
+	},
+	CodeFilterNameInvalid: {
+		Code:           "InvalidArgument",
+		Description:    "filter rule name must be either prefix or suffix",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeFilterNamePrefix: {
+		Code:           "InvalidArgument",
+		Description:    "Cannot specify more than one prefix rule in a filter.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeFilterNameSuffix: {
+		Code:           "InvalidArgument",
+		Description:    "Cannot specify more than one suffix rule in a filter.",
+		HTTPStatusCode: http.StatusBadRequest,
 	},
 	CodeHeaderNotValidForPart: {
 		Code:           "InvalidArgument",
@@ -767,6 +799,16 @@ var codeToResponse = map[Code]Response{
 		Code:           "NotImplemented",
 		Description:    "The specified operation is not supported.",
 		HTTPStatusCode: http.StatusNotImplemented,
+	},
+	CodeOverlappingConfigs: {
+		Code:           "InvalidArgument",
+		Description:    "Configurations overlap. Configurations on the same bucket cannot share a common event type.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeOverlappingFilterNotification: {
+		Code:           "InvalidArgument",
+		Description:    "An object key name filtering rule defined with overlapping prefixes, overlapping suffixes, or overlapping combinations of prefixes and suffixes for the same event types.",
+		HTTPStatusCode: http.StatusBadRequest,
 	},
 	CodePartNumberWithoutUploadID: {
 		Code:           "InvalidArgument",

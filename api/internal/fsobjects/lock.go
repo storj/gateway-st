@@ -87,9 +87,7 @@ func (l *Layer) GetObjectLockConfig(ctx context.Context, bucket string) (*object
 	}
 	config := &objectlayer.ObjectLockConfig{ObjectLockEnabled: "Enabled"}
 	if meta.DefaultRetention != nil {
-		config.Rule = &struct {
-			DefaultRetention objectlayer.DefaultRetention `xml:"DefaultRetention"`
-		}{*meta.DefaultRetention}
+		config.Rule = &objectlayer.ObjectLockRule{DefaultRetention: *meta.DefaultRetention}
 	}
 	return config, nil
 }
@@ -172,7 +170,7 @@ func (l *Layer) GetObjectRetention(ctx context.Context, bucket, object, versionI
 	if r == nil {
 		return nil, ErrRetentionNotFound
 	}
-	return &objectlayer.ObjectRetention{Mode: r.Mode, RetainUntilDate: objectlayer.RetentionDate{Time: r.RetainUntil}}, nil
+	return &objectlayer.ObjectRetention{Mode: r.Mode, RetainUntilDate: r.RetainUntil}, nil
 }
 
 // SetObjectLegalHold sets a version's legal hold.

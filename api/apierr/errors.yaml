@@ -767,3 +767,38 @@
   code: UserKeyMustBeSpecified
   description: User key must be specified.
   http_status: 400
+
+- name: ARNNotification
+  code: InvalidArgument
+  description: A specified destination ARN does not exist or is not well-formed. Verify the destination ARN.
+  http_status: 400
+
+- name: EventNotification
+  code: InvalidArgument
+  description: A specified event is not supported for notifications.
+  http_status: 400
+
+- name: FilterNameInvalid
+  code: InvalidArgument
+  description: filter rule name must be either prefix or suffix
+  http_status: 400
+
+- name: FilterNamePrefix
+  code: InvalidArgument
+  description: Cannot specify more than one prefix rule in a filter.
+  http_status: 400
+
+- name: FilterNameSuffix
+  code: InvalidArgument
+  description: Cannot specify more than one suffix rule in a filter.
+  http_status: 400
+
+- name: OverlappingConfigs
+  code: InvalidArgument
+  description: Configurations overlap. Configurations on the same bucket cannot share a common event type.
+  http_status: 400
+
+- name: OverlappingFilterNotification
+  code: InvalidArgument
+  description: An object key name filtering rule defined with overlapping prefixes, overlapping suffixes, or overlapping combinations of prefixes and suffixes for the same event types.
+  http_status: 400

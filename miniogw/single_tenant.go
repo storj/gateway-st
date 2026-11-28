@@ -96,6 +96,9 @@ func minioError(err error) bool {
 		return true
 	case errors.As(err, new(minio.InvalidUploadID)):
 		return true
+	case errors.As(err, new(*event.ErrInvalidEventName)):
+		// minioobjectlayer refuses event names that the satellite doesn't accept with this error.
+		return true
 	case errors.As(err, new(DeleteMarkerError)):
 		// minioobjectlayer returns DeleteMarkerError as it is, so that minio's handlers answer
 		// it with its ToAPIError, but it can't be converted to GenericError.

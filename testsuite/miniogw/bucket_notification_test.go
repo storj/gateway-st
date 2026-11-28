@@ -13,6 +13,7 @@ import (
 
 	"storj.io/common/macaroon"
 	"storj.io/common/testcontext"
+	"storj.io/gateway/api/objectlayer"
 	"storj.io/gateway/miniogw"
 	minio "storj.io/minio/cmd"
 	"storj.io/minio/pkg/auth"
@@ -127,6 +128,20 @@ func TestBucketNotificationConfig_ValidationErrors(t *testing.T) {
 		err = layer.SetBucketNotificationConfig(ctx, testBucket, config)
 		assert.Error(t, err)
 		assert.Equal(t, minio.NotImplemented{
+			Message: "SQS queues and Lambda functions are not supported. Only Google Pub/Sub topic destinations are allowed.",
+		}, err)
+
+		// Test that Lambda configurations are rejected too. minio's parser refuses them before they
+		// get to the layer, but the api package's handlers pass them on.
+		objectLayer, err := miniogw.NewStorjGateway(defaultS3CompatibilityConfig).NewObjectLayer()
+		require.NoError(t, err)
+		err = objectLayer.SetBucketNotificationConfig(ctx, testBucket, &objectlayer.EventConfig{
+			LambdaList: []objectlayer.EventLambda{{
+				Events: []objectlayer.EventName{"s3:ObjectCreated:Put"},
+				ARN:    "arn:aws:lambda:us-east-1:123456789012:function:name",
+			}},
+		})
+		assert.Equal(t, objectlayer.NotImplemented{
 			Message: "SQS queues and Lambda functions are not supported. Only Google Pub/Sub topic destinations are allowed.",
 		}, err)
 

@@ -193,7 +193,7 @@ func (layer *gatewayLayer) NewMultipartUpload(ctx context.Context, bucket, objec
 		}
 
 		retention.Mode = retMode
-		retention.RetainUntil = opts.Retention.RetainUntilDate.Time
+		retention.RetainUntil = opts.Retention.RetainUntilDate
 	}
 	legalHold := false
 	if opts.LegalHold != nil {

@@ -77,6 +77,7 @@ func TestBucketNotificationConfiguration(t *testing.T) {
 				{name: "malformed ARN", config: topic(func(c *types.TopicConfiguration) { c.TopicArn = new("topic") })},
 				{name: "ARN without a project", config: topic(func(c *types.TopicConfiguration) { c.TopicArn = new("arn:gcp:pubsub:::topic") })},
 				{name: "unknown event", config: topic(func(c *types.TopicConfiguration) { c.Events = []types.Event{"s3:ObjectCreated:Unknown"} })},
+				{name: "unsupported event", config: topic(func(c *types.TopicConfiguration) { c.Events = []types.Event{"s3:ObjectRestore:*"} })},
 				{name: "unknown filter rule", config: topic(rules(rule("other", "a/")))},
 				{name: "capitalized filter rule", config: topic(rules(rule("Prefix", "a/")))},
 				{name: "two prefix rules", config: topic(rules(rule("prefix", "a/"), rule("prefix", "b/")))},
@@ -86,12 +87,7 @@ func TestBucketNotificationConfiguration(t *testing.T) {
 				requireS3Error(t, put(tc.config), http.StatusBadRequest, "InvalidArgument")
 			}
 
-			// TODO: answer 400 InvalidArgument rather than InternalError when the satellite refuses
-			// an event that it doesn't support.
-			err := put(topic(func(c *types.TopicConfiguration) { c.Events = []types.Event{"s3:ObjectRestore:*"} }))
-			requireS3Error(t, err, http.StatusInternalServerError, "InternalError")
-
-			err = put(types.NotificationConfiguration{QueueConfigurations: []types.QueueConfiguration{{
+			err := put(types.NotificationConfiguration{QueueConfigurations: []types.QueueConfiguration{{
 				QueueArn: new("arn:gcp:pubsub::project:queue"),
 				Events:   []types.Event{"s3:ObjectCreated:*"},
 			}}})
@@ -101,8 +97,12 @@ func TestBucketNotificationConfiguration(t *testing.T) {
 				LambdaFunctionArn: new("arn:aws:lambda:us-east-1:123456789012:function:name"),
 				Events:            []types.Event{"s3:ObjectCreated:*"},
 			}}})
-			// minio's parser refuses Lambda functions.
-			requireS3Error(t, err, http.StatusBadRequest, "UnsupportedNotification")
+			if gw.kind == binaryGateway {
+				// minio's parser refuses Lambda functions before they get to the layer.
+				requireS3Error(t, err, http.StatusBadRequest, "UnsupportedNotification")
+			} else {
+				requireS3Error(t, err, http.StatusNotImplemented, "NotImplemented")
+			}
 
 			// The refused configurations left the last one.
 			require.Equal(t, config.TopicConfigurations, get(t))

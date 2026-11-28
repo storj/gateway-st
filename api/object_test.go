@@ -28,7 +28,6 @@ import (
 	"storj.io/gateway/api"
 	"storj.io/gateway/api/internal/fsobjects"
 	"storj.io/gateway/api/objectlayer"
-	objectlock "storj.io/minio/pkg/bucket/object/lock"
 )
 
 func TestPreconditionPrecedence(t *testing.T) {
@@ -834,7 +833,7 @@ func TestPutObjectVersionID(t *testing.T) {
 
 type retentionObjectLayer struct {
 	*fakeObjectLayer
-	retention *objectlock.ObjectRetention
+	retention *objectlayer.ObjectRetention
 }
 
 func (l *retentionObjectLayer) PutObject(_ context.Context, bucket, object string, _ *objectlayer.PutObjReader, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
@@ -857,13 +856,13 @@ func TestRetainUntilDateTruncatedToMilliseconds(t *testing.T) {
 		"X-Amz-Object-Lock-Retain-Until-Date": {"2100-01-02T03:04:05.123456Z"},
 	}, []byte("abc"))
 	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
-	require.Equal(t, want, objectAPI.retention.RetainUntilDate.Time)
+	require.Equal(t, want, objectAPI.retention.RetainUntilDate)
 
 	objectAPI = &retentionObjectLayer{fakeObjectLayer: &fakeObjectLayer{}}
 	body := []byte(`<Retention><Mode>GOVERNANCE</Mode><RetainUntilDate>2100-01-02T03:04:05.123456Z</RetainUntilDate></Retention>`)
 	resp = serve(t, objectAPI, http.MethodPut, "/bucket/key?retention", http.Header{"Content-Md5": {base64MD5(body)}}, body)
 	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
-	require.Equal(t, want, objectAPI.retention.RetainUntilDate.Time)
+	require.Equal(t, want, objectAPI.retention.RetainUntilDate)
 }
 
 func TestPutObjectWithoutContentLength(t *testing.T) {
@@ -1120,10 +1119,10 @@ func TestPutObjectRetentionLikeS3(t *testing.T) {
 // legalHoldObjectLayer records the legal hold set on an object.
 type legalHoldObjectLayer struct {
 	*fakeObjectLayer
-	got *objectlock.ObjectLegalHold
+	got *objectlayer.ObjectLegalHold
 }
 
-func (l *legalHoldObjectLayer) SetObjectLegalHold(_ context.Context, _, _, _ string, hold *objectlock.ObjectLegalHold) error {
+func (l *legalHoldObjectLayer) SetObjectLegalHold(_ context.Context, _, _, _ string, hold *objectlayer.ObjectLegalHold) error {
 	l.got = hold
 	return nil
 }
@@ -1164,7 +1163,7 @@ func TestPutObjectLegalHoldLikeS3(t *testing.T) {
 		resp := put(body)
 		require.Equal(t, http.StatusOK, resp.StatusCode, body+": "+resp.Body)
 		require.NotNil(t, objectAPI.got, body)
-		require.Equal(t, objectlock.LegalHoldOn, objectAPI.got.Status, body)
+		require.Equal(t, objectlayer.LegalHoldOn, objectAPI.got.Status, body)
 	}
 }
 

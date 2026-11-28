@@ -26,6 +26,7 @@ import (
 	"storj.io/common/sync2"
 	"storj.io/common/version"
 	"storj.io/eventkit"
+	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/gateway/miniogw/minioobjectlayer"
 	minio "storj.io/minio/cmd"
@@ -33,8 +34,6 @@ import (
 	xhttp "storj.io/minio/cmd/http"
 	"storj.io/minio/pkg/auth"
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
-	"storj.io/minio/pkg/bucket/versioning"
-	"storj.io/minio/pkg/event"
 	"storj.io/minio/pkg/madmin"
 	"storj.io/minio/pkg/tags"
 	"storj.io/uplink"
@@ -562,35 +561,35 @@ func (layer *gatewayLayer) DeleteBucket(ctx context.Context, bucket string, forc
 	return ConvertError(err, bucket, "")
 }
 
-func (layer *gatewayLayer) GetObjectLockConfig(ctx context.Context, bucketName string) (objectLockConfig *objectlock.Config, err error) {
+func (layer *gatewayLayer) GetObjectLockConfig(ctx context.Context, bucketName string) (objectLockConfig *objectlayer.ObjectLockConfig, err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
-		return &objectlock.Config{}, objectlayer.BucketNameInvalid{Bucket: bucketName}
+		return &objectlayer.ObjectLockConfig{}, objectlayer.BucketNameInvalid{Bucket: bucketName}
 	}
 
 	project, err := projectFromContext(ctx)
 	if err != nil {
-		return &objectlock.Config{}, err
+		return &objectlayer.ObjectLockConfig{}, err
 	}
 
 	config, err := bucket.GetBucketObjectLockConfiguration(ctx, project, bucketName)
 	if err != nil {
 		if errors.Is(err, bucket.ErrBucketNoLock) {
-			return &objectlock.Config{}, objectlayer.BucketObjectLockConfigNotFound{Bucket: bucketName}
+			return &objectlayer.ObjectLockConfig{}, objectlayer.BucketObjectLockConfigNotFound{Bucket: bucketName}
 		}
-		return &objectlock.Config{}, ConvertError(err, bucketName, "")
+		return &objectlayer.ObjectLockConfig{}, ConvertError(err, bucketName, "")
 	}
 
 	if !config.Enabled {
-		return &objectlock.Config{}, objectlayer.BucketObjectLockConfigNotFound{Bucket: bucketName}
+		return &objectlayer.ObjectLockConfig{}, objectlayer.BucketObjectLockConfigNotFound{Bucket: bucketName}
 	}
 	minioConfig := toMinioObjectLockConfiguration(config)
 
 	return &minioConfig, nil
 }
 
-func (layer *gatewayLayer) SetObjectLockConfig(ctx context.Context, bucketName string, config *objectlock.Config) (err error) {
+func (layer *gatewayLayer) SetObjectLockConfig(ctx context.Context, bucketName string, config *objectlayer.ObjectLockConfig) (err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
@@ -605,7 +604,7 @@ func (layer *gatewayLayer) SetObjectLockConfig(ctx context.Context, bucketName s
 	var uplinkCfg *metaclient.BucketObjectLockConfiguration
 	if config != nil {
 		if config.ObjectLockEnabled != "Enabled" {
-			return objectlock.ErrMalformedXML
+			return apierr.CodeMalformedXML
 		}
 		uplinkCfg = &metaclient.BucketObjectLockConfiguration{
 			Enabled: true,
@@ -613,7 +612,7 @@ func (layer *gatewayLayer) SetObjectLockConfig(ctx context.Context, bucketName s
 		if config.Rule != nil {
 			mode, err := parseRetentionMode(config.Rule.DefaultRetention.Mode)
 			if err != nil {
-				return objectlock.ErrMalformedXML
+				return apierr.CodeMalformedXML
 			}
 
 			uplinkCfg.DefaultRetention = &metaclient.DefaultRetention{
@@ -881,7 +880,7 @@ func (layer *gatewayLayer) PutObject(ctx context.Context, bucket, object string,
 		}
 
 		retention.Mode = retMode
-		retention.RetainUntil = opts.Retention.RetainUntilDate.Time
+		retention.RetainUntil = opts.Retention.RetainUntilDate
 	}
 	legalHold := false
 	if opts.LegalHold != nil {
@@ -1084,16 +1083,16 @@ func (layer *gatewayLayer) CopyObject(ctx context.Context, srcBucket, srcObject,
 	if destOpts.Retention != nil {
 		var mode storj.RetentionMode
 		switch destOpts.Retention.Mode {
-		case objectlock.RetCompliance:
+		case objectlayer.RetentionCompliance:
 			mode = storj.ComplianceMode
-		case objectlock.RetGovernance:
+		case objectlayer.RetentionGovernance:
 			mode = storj.GovernanceMode
 		default:
-			return objectlayer.ObjectInfo{}, objectlock.ErrUnknownWORMModeDirective
+			return objectlayer.ObjectInfo{}, apierr.CodeUnknownWORMModeDirective
 		}
 		retention = metaclient.Retention{
 			Mode:        mode,
-			RetainUntil: destOpts.Retention.RetainUntilDate.Time,
+			RetainUntil: destOpts.Retention.RetainUntilDate,
 		}
 	}
 
@@ -1103,7 +1102,7 @@ func (layer *gatewayLayer) CopyObject(ctx context.Context, srcBucket, srcObject,
 
 	object, err := versioned.CopyObject(ctx, project, srcBucket, srcObject, version, destBucket, destObject, versioned.CopyObjectOptions{
 		Retention:                 retention,
-		LegalHold:                 destOpts.LegalHold != nil && *destOpts.LegalHold == objectlock.LegalHoldOn,
+		LegalHold:                 destOpts.LegalHold != nil && *destOpts.LegalHold == objectlayer.LegalHoldOn,
 		IfNoneMatch:               destOpts.IfNoneMatch,
 		ExpectedChecksumAlgorithm: expectedChecksum,
 	})
@@ -1475,7 +1474,7 @@ func (layer *gatewayLayer) DeleteObjectTags(ctx context.Context, bucket, objectP
 }
 
 // GetBucketVersioning retrieves versioning configuration of a bucket.
-func (layer *gatewayLayer) GetBucketVersioning(ctx context.Context, bucketName string) (_ *versioning.Versioning, err error) {
+func (layer *gatewayLayer) GetBucketVersioning(ctx context.Context, bucketName string) (_ *objectlayer.Versioning, err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
@@ -1493,19 +1492,19 @@ func (layer *gatewayLayer) GetBucketVersioning(ctx context.Context, bucketName s
 	}
 
 	// TODO(ver): replace magic numbers with consts on libuplink side
-	v := &versioning.Versioning{}
+	v := &objectlayer.Versioning{}
 	switch state {
 	case 2:
-		v.Status = versioning.Enabled
+		v.Status = objectlayer.VersioningEnabled
 	case 3:
-		v.Status = versioning.Suspended
+		v.Status = objectlayer.VersioningSuspended
 	}
 
 	return v, nil
 }
 
 // SetBucketVersioning enables/suspends versioning for a bucket.
-func (layer *gatewayLayer) SetBucketVersioning(ctx context.Context, bucketName string, v *versioning.Versioning) (err error) {
+func (layer *gatewayLayer) SetBucketVersioning(ctx context.Context, bucketName string, v *objectlayer.Versioning) (err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
@@ -1518,7 +1517,7 @@ func (layer *gatewayLayer) SetBucketVersioning(ctx context.Context, bucketName s
 	}
 
 	versioning := true
-	if v.Suspended() {
+	if v.Status == objectlayer.VersioningSuspended {
 		versioning = false
 
 		// TODO(ver): workaround for not being able to change from unversionded to suspended
@@ -1545,7 +1544,7 @@ func (layer *gatewayLayer) SetBucketVersioning(ctx context.Context, bucketName s
 }
 
 // GetObjectLegalHold retrieves object lock legal hold configuration of an object.
-func (layer *gatewayLayer) GetObjectLegalHold(ctx context.Context, bucketName, object, version string) (_ *objectlock.ObjectLegalHold, err error) {
+func (layer *gatewayLayer) GetObjectLegalHold(ctx context.Context, bucketName, object, version string) (_ *objectlayer.ObjectLegalHold, err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err = ValidateBucket(ctx, bucketName); err != nil {
@@ -1567,7 +1566,7 @@ func (layer *gatewayLayer) GetObjectLegalHold(ctx context.Context, bucketName, o
 		return nil, ConvertError(err, bucketName, object)
 	}
 
-	lh := &objectlock.ObjectLegalHold{
+	lh := &objectlayer.ObjectLegalHold{
 		Status: toMinioLegalHoldStatus(enabled),
 	}
 
@@ -1575,7 +1574,7 @@ func (layer *gatewayLayer) GetObjectLegalHold(ctx context.Context, bucketName, o
 }
 
 // SetObjectLegalHold sets object lock legal hold configuration for an object.
-func (layer *gatewayLayer) SetObjectLegalHold(ctx context.Context, bucketName, object, version string, lh *objectlock.ObjectLegalHold) (err error) {
+func (layer *gatewayLayer) SetObjectLegalHold(ctx context.Context, bucketName, object, version string, lh *objectlayer.ObjectLegalHold) (err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err = ValidateBucket(ctx, bucketName); err != nil {
@@ -1603,7 +1602,7 @@ func (layer *gatewayLayer) SetObjectLegalHold(ctx context.Context, bucketName, o
 }
 
 // GetObjectRetention retrieves object lock configuration of an object.
-func (layer *gatewayLayer) GetObjectRetention(ctx context.Context, bucketName, object, version string) (_ *objectlock.ObjectRetention, err error) {
+func (layer *gatewayLayer) GetObjectRetention(ctx context.Context, bucketName, object, version string) (_ *objectlayer.ObjectRetention, err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err = ValidateBucket(ctx, bucketName); err != nil {
@@ -1625,11 +1624,9 @@ func (layer *gatewayLayer) GetObjectRetention(ctx context.Context, bucketName, o
 		return nil, ConvertError(err, bucketName, object)
 	}
 
-	r := &objectlock.ObjectRetention{
-		Mode: toMinioRetentionMode(retention.Mode),
-		RetainUntilDate: objectlock.RetentionDate{
-			Time: retention.RetainUntil,
-		},
+	r := &objectlayer.ObjectRetention{
+		Mode:            toMinioRetentionMode(retention.Mode),
+		RetainUntilDate: retention.RetainUntil,
 	}
 
 	return r, nil
@@ -1656,7 +1653,7 @@ func (layer *gatewayLayer) SetObjectRetention(ctx context.Context, bucketName, o
 		}
 
 		retention.Mode = retMode
-		retention.RetainUntil = opts.Retention.RetainUntilDate.Time
+		retention.RetainUntil = opts.Retention.RetainUntilDate
 	}
 
 	versionID, err := decodeVersionID(version)
@@ -1671,7 +1668,7 @@ func (layer *gatewayLayer) SetObjectRetention(ctx context.Context, bucketName, o
 }
 
 // GetBucketTagging retrieves tags for a bucket.
-func (layer *gatewayLayer) GetBucketTagging(ctx context.Context, bucketName string) (_ *tags.Tags, err error) {
+func (layer *gatewayLayer) GetBucketTagging(ctx context.Context, bucketName string) (_ objectlayer.Tags, err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
@@ -1688,16 +1685,11 @@ func (layer *gatewayLayer) GetBucketTagging(ctx context.Context, bucketName stri
 		return nil, ConvertError(err, bucketName, "")
 	}
 
-	parsedTags, err := convertToMinioBucketTags(bucketTags)
-	if err != nil {
-		return nil, ConvertError(err, bucketName, "")
-	}
-
-	return parsedTags, nil
+	return convertFromUplinkBucketTags(bucketTags), nil
 }
 
 // SetBucketTagging sets tags for a bucket.
-func (layer *gatewayLayer) SetBucketTagging(ctx context.Context, bucketName string, tags *tags.Tags) (err error) {
+func (layer *gatewayLayer) SetBucketTagging(ctx context.Context, bucketName string, tags objectlayer.Tags) (err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
@@ -1716,24 +1708,20 @@ func (layer *gatewayLayer) SetBucketTagging(ctx context.Context, bucketName stri
 	return nil
 }
 
-func convertToMinioBucketTags(t []bucket.Tag) (*tags.Tags, error) {
+// convertFromUplinkBucketTags returns a bucket's tags, or nil if it has none.
+func convertFromUplinkBucketTags(t []bucket.Tag) objectlayer.Tags {
 	if len(t) == 0 {
-		return nil, nil
-	}
-
-	tagMap := make(map[string]string, len(t))
-	for _, tag := range t {
-		tagMap[tag.Key] = tag.Value
-	}
-
-	return tags.MapToBucketTags(tagMap)
-}
-
-func convertToUplinkBucketTags(t *tags.Tags) (bucketTags []bucket.Tag) {
-	if t == nil {
 		return nil
 	}
-	for k, v := range t.ToMap() {
+	tags := make(objectlayer.Tags, len(t))
+	for _, tag := range t {
+		tags[tag.Key] = tag.Value
+	}
+	return tags
+}
+
+func convertToUplinkBucketTags(t objectlayer.Tags) (bucketTags []bucket.Tag) {
+	for k, v := range t {
 		bucketTags = append(bucketTags, bucket.Tag{
 			Key:   k,
 			Value: v,
@@ -1748,7 +1736,7 @@ func (layer *gatewayLayer) IsNotificationSupported() bool {
 }
 
 // GetBucketNotificationConfig retrieves notification configuration for a bucket.
-func (layer *gatewayLayer) GetBucketNotificationConfig(ctx context.Context, bucketName string) (_ *event.Config, err error) {
+func (layer *gatewayLayer) GetBucketNotificationConfig(ctx context.Context, bucketName string) (_ *objectlayer.EventConfig, err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
@@ -1765,8 +1753,7 @@ func (layer *gatewayLayer) GetBucketNotificationConfig(ctx context.Context, buck
 		return nil, ConvertError(err, bucketName, "")
 	}
 
-	// Convert from metaclient to MinIO event.Config
-	result, err := convertToMinioEventConfig(config)
+	result, err := convertFromUplinkEventConfig(bucketName, config)
 	if err != nil {
 		return nil, ConvertError(err, bucketName, "")
 	}
@@ -1774,7 +1761,7 @@ func (layer *gatewayLayer) GetBucketNotificationConfig(ctx context.Context, buck
 }
 
 // SetBucketNotificationConfig sets notification configuration for a bucket.
-func (layer *gatewayLayer) SetBucketNotificationConfig(ctx context.Context, bucketName string, config *event.Config) (err error) {
+func (layer *gatewayLayer) SetBucketNotificationConfig(ctx context.Context, bucketName string, config *objectlayer.EventConfig) (err error) {
 	defer mon.Task()(&ctx)(&err)
 
 	if err := ValidateBucket(ctx, bucketName); err != nil {
@@ -1803,8 +1790,7 @@ func (layer *gatewayLayer) SetBucketNotificationConfig(ctx context.Context, buck
 		return ConvertError(err, bucketName, "")
 	}
 
-	// Convert from MinIO event.Config to metaclient
-	uplinkConfig := convertFromMinioEventConfig(config)
+	uplinkConfig := convertToUplinkEventConfig(config)
 
 	if err := bucket.SetBucketNotificationConfiguration(ctx, project, bucketName, uplinkConfig); err != nil {
 		return ConvertError(err, bucketName, "")
@@ -1813,13 +1799,13 @@ func (layer *gatewayLayer) SetBucketNotificationConfig(ctx context.Context, buck
 	return nil
 }
 
-func convertToMinioEventConfig(config *metaclient.BucketNotificationConfiguration) (*event.Config, error) {
+func convertFromUplinkEventConfig(bucketName string, config *metaclient.BucketNotificationConfiguration) (*objectlayer.EventConfig, error) {
 	if config == nil {
-		return &event.Config{}, nil
+		return &objectlayer.EventConfig{}, nil
 	}
 
 	// Parse topic name in Google Pub/Sub format: projects/PROJECT_ID/topics/TOPIC_ID
-	arn := event.ARN{}
+	var arn objectlayer.EventARN
 	if config.TopicName == "@log" {
 		arn.ResourceID = config.TopicName
 	} else {
@@ -1831,47 +1817,40 @@ func convertToMinioEventConfig(config *metaclient.BucketNotificationConfiguratio
 		arn.ResourceID = parts[3]
 	}
 
-	// Convert events to MinIO event.Name
-	var events []event.Name
+	var events []objectlayer.EventName
 	for _, e := range config.Events {
-		name, err := event.ParseName(e)
-		if err != nil {
-			return nil, err
+		name := objectlayer.EventName(e)
+		if !name.Valid() {
+			return nil, objectlayer.InvalidArgument{Bucket: bucketName, Err: errs.New("invalid event name: %q", e)}
 		}
 		events = append(events, name)
 	}
 
-	// Create filter rules
-	var filterRules []event.FilterRule
+	var filter objectlayer.EventFilter
 	if config.FilterRule.Prefix != "" {
-		filterRules = append(filterRules, event.FilterRule{
+		filter.Rules = append(filter.Rules, objectlayer.EventFilterRule{
 			Name:  "prefix",
 			Value: config.FilterRule.Prefix,
 		})
 	}
 	if config.FilterRule.Suffix != "" {
-		filterRules = append(filterRules, event.FilterRule{
+		filter.Rules = append(filter.Rules, objectlayer.EventFilterRule{
 			Name:  "suffix",
 			Value: config.FilterRule.Suffix,
 		})
 	}
 
-	topic := event.Topic{}
-	topic.ID = config.ID
-	topic.ARN = arn
-	topic.Events = events
-	topic.Filter = event.S3Key{
-		RuleList: event.FilterRuleList{
-			Rules: filterRules,
-		},
-	}
-
-	return &event.Config{
-		TopicList: []event.Topic{topic},
+	return &objectlayer.EventConfig{
+		TopicList: []objectlayer.EventTopic{{
+			ID:     config.ID,
+			Filter: filter,
+			Events: events,
+			ARN:    arn,
+		}},
 	}, nil
 }
 
-func convertFromMinioEventConfig(config *event.Config) *metaclient.BucketNotificationConfiguration {
+func convertToUplinkEventConfig(config *objectlayer.EventConfig) *metaclient.BucketNotificationConfiguration {
 	if config == nil || len(config.TopicList) == 0 {
 		// Empty config means delete
 		return nil
@@ -1887,15 +1866,13 @@ func convertFromMinioEventConfig(config *event.Config) *metaclient.BucketNotific
 		topicName = "projects/" + topic.ARN.AccountID + "/topics/" + topic.ARN.ResourceID
 	}
 
-	// Convert events from MinIO event.Name to strings
 	events := make([]string, len(topic.Events))
 	for i, e := range topic.Events {
-		events[i] = e.String()
+		events[i] = string(e)
 	}
 
-	// Extract filter rules from RuleList
 	var prefix, suffix string
-	for _, rule := range topic.Filter.RuleList.Rules {
+	for _, rule := range topic.Filter.Rules {
 		switch rule.Name {
 		case "prefix":
 			prefix = rule.Value
@@ -2101,46 +2078,46 @@ func checkBucketError(ctx context.Context, project *uplink.Project, bucketName, 
 	return err
 }
 
-func parseRetentionMode(mode objectlock.RetMode) (storj.RetentionMode, error) {
+func parseRetentionMode(mode objectlayer.RetentionMode) (storj.RetentionMode, error) {
 	switch {
-	case strings.EqualFold(string(mode), string(objectlock.RetCompliance)):
+	case strings.EqualFold(string(mode), string(objectlayer.RetentionCompliance)):
 		return storj.ComplianceMode, nil
-	case strings.EqualFold(string(mode), string(objectlock.RetGovernance)):
+	case strings.EqualFold(string(mode), string(objectlayer.RetentionGovernance)):
 		return storj.GovernanceMode, nil
 	default:
-		return storj.NoRetention, objectlock.ErrUnknownWORMModeDirective
+		return storj.NoRetention, apierr.CodeUnknownWORMModeDirective
 	}
 }
 
-func toMinioRetentionMode(mode storj.RetentionMode) objectlock.RetMode {
+func toMinioRetentionMode(mode storj.RetentionMode) objectlayer.RetentionMode {
 	switch mode {
 	case storj.ComplianceMode:
-		return objectlock.RetCompliance
+		return objectlayer.RetentionCompliance
 	case storj.GovernanceMode:
-		return objectlock.RetGovernance
+		return objectlayer.RetentionGovernance
 	default:
-		return objectlock.RetMode(fmt.Sprintf("Unknown (%d)", mode))
+		return objectlayer.RetentionMode(fmt.Sprintf("Unknown (%d)", mode))
 	}
 }
 
-func parseLegalHoldStatus(status objectlock.LegalHoldStatus) (bool, error) {
-	if status != objectlock.LegalHoldOff && status != objectlock.LegalHoldOn {
-		return false, objectlock.ErrMalformedXML
+func parseLegalHoldStatus(status objectlayer.LegalHoldStatus) (bool, error) {
+	if status != objectlayer.LegalHoldOff && status != objectlayer.LegalHoldOn {
+		return false, apierr.CodeMalformedXML
 	}
 
-	return status == objectlock.LegalHoldOn, nil
+	return status == objectlayer.LegalHoldOn, nil
 }
 
-func toMinioLegalHoldStatus(enabled bool) objectlock.LegalHoldStatus {
+func toMinioLegalHoldStatus(enabled bool) objectlayer.LegalHoldStatus {
 	if enabled {
-		return objectlock.LegalHoldOn
+		return objectlayer.LegalHoldOn
 	} else {
-		return objectlock.LegalHoldOff
+		return objectlayer.LegalHoldOff
 	}
 }
 
-func toMinioObjectLockConfiguration(configuration *metaclient.BucketObjectLockConfiguration) objectlock.Config {
-	config := objectlock.Config{
+func toMinioObjectLockConfiguration(configuration *metaclient.BucketObjectLockConfiguration) objectlayer.ObjectLockConfig {
+	config := objectlayer.ObjectLockConfig{
 		ObjectLockEnabled: "Enabled",
 	}
 
@@ -2148,7 +2125,7 @@ func toMinioObjectLockConfiguration(configuration *metaclient.BucketObjectLockCo
 		return config
 	}
 
-	defaultRetention := objectlock.DefaultRetention{
+	defaultRetention := objectlayer.DefaultRetention{
 		Mode: toMinioRetentionMode(configuration.DefaultRetention.Mode),
 	}
 	if configuration.DefaultRetention.Days > 0 {
@@ -2157,11 +2134,7 @@ func toMinioObjectLockConfiguration(configuration *metaclient.BucketObjectLockCo
 	if configuration.DefaultRetention.Years > 0 {
 		defaultRetention.Years = &configuration.DefaultRetention.Years
 	}
-	config.Rule = &struct {
-		DefaultRetention objectlock.DefaultRetention `xml:"DefaultRetention"`
-	}{
-		DefaultRetention: defaultRetention,
-	}
+	config.Rule = &objectlayer.ObjectLockRule{DefaultRetention: defaultRetention}
 
 	return config
 }
@@ -2201,9 +2174,9 @@ func (layer *gatewayLayer) minioVersionedObjectInfo(bucket string, object *versi
 		if object.Custom == nil {
 			object.Custom = uplink.CustomMetadata{}
 		}
-		lockMode := objectlock.RetCompliance
+		lockMode := objectlayer.RetentionCompliance
 		if object.Retention.Mode == storj.GovernanceMode {
-			lockMode = objectlock.RetGovernance
+			lockMode = objectlayer.RetentionGovernance
 		}
 		object.Custom[strings.ToLower(objectlock.AmzObjectLockMode)] = string(lockMode)
 		object.Custom[strings.ToLower(objectlock.AmzObjectLockRetainUntilDate)] = object.Retention.RetainUntil.Format(time.RFC3339Nano)
@@ -2213,9 +2186,9 @@ func (layer *gatewayLayer) minioVersionedObjectInfo(bucket string, object *versi
 		if object.Custom == nil {
 			object.Custom = uplink.CustomMetadata{}
 		}
-		legalHoldStatus := objectlock.LegalHoldOff
+		legalHoldStatus := objectlayer.LegalHoldOff
 		if *object.LegalHold {
-			legalHoldStatus = objectlock.LegalHoldOn
+			legalHoldStatus = objectlayer.LegalHoldOn
 		}
 		object.Custom[strings.ToLower(objectlock.AmzObjectLockLegalHold)] = string(legalHoldStatus)
 	}

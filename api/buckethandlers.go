@@ -39,9 +39,6 @@ import (
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
-	objectlock "storj.io/minio/pkg/bucket/object/lock"
-	"storj.io/minio/pkg/bucket/versioning"
-	"storj.io/minio/pkg/event"
 )
 
 const (
@@ -202,7 +199,7 @@ func (api *API) PutBucketNotificationConfigurationHandler(w http.ResponseWriter,
 		return
 	}
 
-	config, err := event.ParseConfig(bytes.NewReader(data))
+	config, err := parseNotificationConfigXML(data)
 	if err != nil {
 		// The parsers also return plain errors, such as for an unsupported XML encoding.
 		api.writeErrorResponseWithFallback(w, r, err, apierr.CodeMalformedXML)
@@ -353,7 +350,7 @@ func (api *API) PutBucketVersioningHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if err = api.objectAPI.SetBucketVersioning(ctx, bucketName, &versioning.Versioning{Status: versioning.State(status)}); err != nil {
+	if err = api.objectAPI.SetBucketVersioning(ctx, bucketName, &objectlayer.Versioning{Status: objectlayer.VersioningState(status)}); err != nil {
 		// The object layers answer suspending versioning of a bucket with object lock with a
 		// generic message.
 		if resp, ok := errToResponse(err); ok && resp.Code == "InvalidBucketState" {
@@ -873,7 +870,7 @@ func (api *API) PostObjectHandler(w http.ResponseWriter, r *http.Request) {
 			api.writeErrorResponseWithFallback(w, r, err, apierr.CodeMalformedXML)
 			return
 		}
-		metadata[xhttp.AmzObjectTagging] = objectTags.String()
+		metadata[xhttp.AmzObjectTagging] = encodeObjectTags(objectTags)
 	}
 
 	opts := objectlayer.ObjectOptions{
@@ -1102,7 +1099,7 @@ func (api *API) DeleteObjectsHandler(w http.ResponseWriter, r *http.Request) {
 	if len(objects) > 0 {
 		var err error
 		deletedObjects, apiDeleteErrs, err = api.objectAPI.DeleteObjects(ctx, bucketName, objects, objectlayer.ObjectOptions{
-			BypassGovernanceRetention: objectlock.IsObjectLockGovernanceBypassSet(r.Header),
+			BypassGovernanceRetention: governanceBypassSet(r.Header),
 			Quiet:                     quiet,
 		})
 		if err != nil {

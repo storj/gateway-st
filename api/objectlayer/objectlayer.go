@@ -21,20 +21,13 @@
 // Package objectlayer contains the object layer interface that the api package serves requests
 // with, and the types it uses.
 //
-// The types are defined here, except those of bucket settings, which are still aliases of
-// storj.io/minio types. minioobjectlayer adapts an ObjectLayer to minio's cmd.ObjectLayer for
-// minio's handlers.
+// minioobjectlayer adapts an ObjectLayer to minio's cmd.ObjectLayer for minio's handlers.
 package objectlayer
 
 import (
 	"context"
 	"net/http"
 	"time"
-
-	objectlock "storj.io/minio/pkg/bucket/object/lock"
-	"storj.io/minio/pkg/bucket/versioning"
-	"storj.io/minio/pkg/event"
-	"storj.io/minio/pkg/tags"
 )
 
 // ObjectLayer is the storage backend of the api package. It's the subset of minio's
@@ -61,8 +54,12 @@ type ObjectLayer interface {
 	SetBucketVersioning(ctx context.Context, bucket string, v *Versioning) error
 	GetBucketVersioning(ctx context.Context, bucket string) (*Versioning, error)
 
-	GetBucketTagging(ctx context.Context, bucket string) (*Tags, error)
-	SetBucketTagging(ctx context.Context, bucket string, tags *Tags) error
+	// GetBucketTagging returns the bucket's tags. For a bucket without tags, it returns either
+	// BucketTaggingNotFound or no tags, depending on the object layer.
+	GetBucketTagging(ctx context.Context, bucket string) (Tags, error)
+	// SetBucketTagging replaces the bucket's tags, or removes them if tags is nil. Empty tags that
+	// aren't nil may be stored as an empty set or remove the tags, depending on the object layer.
+	SetBucketTagging(ctx context.Context, bucket string, tags Tags) error
 
 	GetObjectLockConfig(ctx context.Context, bucket string) (*ObjectLockConfig, error)
 	SetObjectLockConfig(ctx context.Context, bucket string, config *ObjectLockConfig) error
@@ -161,21 +158,6 @@ func (rs *HTTPRangeSpec) OffsetLength(size int64) (offset, length int64, ok bool
 // LockType is the kind of lock that GetObjectNInfo takes, which the object layers ignore.
 type LockType int
 
-//nolint:revive // aliases of minio types, which document them
-type (
-	Versioning       = versioning.Versioning
-	Tags             = tags.Tags
-	ObjectLockConfig = objectlock.Config
-	ObjectRetention  = objectlock.ObjectRetention
-	ObjectLegalHold  = objectlock.ObjectLegalHold
-	EventConfig      = event.Config
-	VersioningState  = versioning.State
-	RetentionMode    = objectlock.RetMode
-	RetentionDate    = objectlock.RetentionDate
-	DefaultRetention = objectlock.DefaultRetention
-	LegalHoldStatus  = objectlock.LegalHoldStatus
-)
-
 // BucketWithAttributionInfo is a bucket and its attribution, which is empty for a bucket without
 // one.
 type BucketWithAttributionInfo struct {
@@ -190,16 +172,6 @@ type License struct {
 	ExpiresAt time.Time
 	Key       []byte
 }
-
-// The versioning states of a bucket, and the retention modes and legal hold statuses of an object.
-const (
-	VersioningEnabled   = versioning.Enabled
-	VersioningSuspended = versioning.Suspended
-	RetentionGovernance = objectlock.RetGovernance
-	RetentionCompliance = objectlock.RetCompliance
-	LegalHoldOn         = objectlock.LegalHoldOn
-	LegalHoldOff        = objectlock.LegalHoldOff
-)
 
 // MaxObjectKeyLength is the longest object key in bytes that the object layers write, like S3:
 // miniogw refuses longer keys on PutObject, the destination of CopyObject, CreateMultipartUpload and

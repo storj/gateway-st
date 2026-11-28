@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	minio "storj.io/minio/cmd"
+	"storj.io/minio/pkg/event"
 )
 
 func TestMinioError(t *testing.T) {
@@ -18,6 +19,7 @@ func TestMinioError(t *testing.T) {
 	// InvalidUploadID isn't a GenericError, but it's a client error that mustn't be logged.
 	require.True(t, minioError(minio.InvalidUploadID{UploadID: "id"}))
 	require.True(t, minioError(DeleteMarkerError{VersionID: "v1"}))
+	require.True(t, minioError(&event.ErrInvalidEventName{Name: "s3:ObjectAccessed:Get"}))
 	require.False(t, minioError(errors.New("unexpected")))
 }
 

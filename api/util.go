@@ -46,8 +46,6 @@ import (
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
-	objectlock "storj.io/minio/pkg/bucket/object/lock"
-	"storj.io/minio/pkg/tags"
 )
 
 const urlEncodingType = "url"
@@ -125,7 +123,7 @@ func extractContentMD5(h http.Header) ([]byte, error) {
 	return md5, nil
 }
 
-// tagError is a tag validation error. It implements tags.Error, so it's reported like one.
+// tagError is a tag validation error, which is reported with its code and message.
 type tagError struct {
 	code    string
 	message string
@@ -144,6 +142,8 @@ var (
 	errCreateBucketAWSTagKey        = tagError{"InvalidTag", `User-defined tag keys can't start with "aws:". This prefix is reserved for system tags. Remove "aws:" from your tag keys and try again.`}
 	errCreateBucketAWSTagKeyAnyCase = tagError{"InvalidTag", `Invalid Tag. Tags cannot start with "aws:"(case insensitive) unless they are System Tags that start with "aws:"(case sensitive)`}
 	errTooManyBucketTags            = tagError{"BadRequest", "Bucket tag count cannot be greater than 50"}
+	errTooManyTags                  = tagError{"BadRequest", "Tags cannot be more than 50"}
+	errDuplicateTagKey              = tagError{"InvalidTag", "Cannot provide multiple Tags with the same key"}
 
 	// tagCharsRegexp matches the characters that S3 allows in tag keys and values.
 	tagCharsRegexp = regexp.MustCompile(`^[\p{L}\p{Z}\p{N}_.:/=+\-@]*$`)
@@ -223,8 +223,10 @@ func validateTaggingHeader(header string) (string, error) {
 	if len(tagMap) > 10 {
 		return "", errTooManyObjectTags
 	}
-	if _, err := tags.MapToObjectTags(tagMap); err != nil {
-		return "", err
+	for key, value := range tagMap {
+		if err := checkTag(key, value); err != nil {
+			return "", err
+		}
 	}
 	if err := validateTags(tagMap, true); err != nil {
 		return "", err
@@ -234,7 +236,7 @@ func validateTaggingHeader(header string) (string, error) {
 
 // parseTaggingXML parses a Tagging XML document and validates its tags. Like S3, any root element is
 // accepted, but unknown and repeated elements are refused as MalformedXML.
-func parseTaggingXML(r io.Reader, isObject bool) (*tags.Tags, error) {
+func parseTaggingXML(r io.Reader, isObject bool) (objectlayer.Tags, error) {
 	var doc struct {
 		Text   string `xml:",chardata"`
 		TagSet []struct {
@@ -256,45 +258,94 @@ func parseTaggingXML(r io.Reader, isObject bool) (*tags.Tags, error) {
 		return nil, apierr.CodeMalformedXML
 	}
 
-	// The tags are passed to minio's parser in a canonical document for its validation.
-	var canonical struct {
-		XMLName xml.Name   `xml:"Tagging"`
-		Tags    []tags.Tag `xml:"TagSet>Tag"`
-	}
+	type tag struct{ key, value string }
+	var list []tag
 	for _, set := range doc.TagSet {
 		if len(set.Unknown) > 0 || hasText(set.Text) {
 			return nil, apierr.CodeMalformedXML
 		}
-		for _, tag := range set.Tags {
-			if len(tag.Key) != 1 || len(tag.Value) != 1 || len(tag.Unknown) > 0 || hasText(tag.Text) {
+		for _, t := range set.Tags {
+			if len(t.Key) != 1 || len(t.Value) != 1 || len(t.Unknown) > 0 || hasText(t.Text) {
 				return nil, apierr.CodeMalformedXML
 			}
-			canonical.Tags = append(canonical.Tags, tags.Tag{Key: tag.Key[0], Value: tag.Value[0]})
+			list = append(list, tag{t.Key[0], t.Value[0]})
 		}
-	}
-	data, err := xml.Marshal(canonical)
-	if err != nil {
-		return nil, err
 	}
 
-	parse := tags.ParseBucketXML
-	if isObject {
-		parse = tags.ParseObjectXML
-	}
-	t, err := parse(bytes.NewReader(data))
-	if err != nil {
-		// Too many tags is the only BadRequest that minio-go returns.
-		if tagsErr := tags.Error(nil); isObject && errors.As(err, &tagsErr) && tagsErr.Code() == "BadRequest" {
-			return nil, errTooManyObjectTags
+	// Each tag is checked in order, then their number, and then that their keys are unique.
+	for _, t := range list {
+		if err := checkTag(t.key, t.value); err != nil {
+			return nil, err
 		}
+	}
+	switch {
+	case isObject && len(list) > maxObjectTags:
+		return nil, errTooManyObjectTags
+	case !isObject && len(list) > maxBucketTags:
+		return nil, errTooManyTags
+	}
+	tags := make(objectlayer.Tags, len(list))
+	for _, t := range list {
+		if _, ok := tags[t.key]; ok {
+			return nil, errDuplicateTagKey
+		}
+		tags[t.key] = t.value
+	}
+	return tags, validateTags(tags, isObject)
+}
+
+// The most tags that an object and a bucket can have.
+const (
+	maxObjectTags = 10
+	maxBucketTags = 50
+)
+
+// checkTag refuses an empty key, a key longer than 128 characters, a value longer than 256, and
+// a key or value with an "&".
+func checkTag(key, value string) error {
+	if key == "" || utf8.RuneCountInString(key) > 128 || strings.Contains(key, "&") {
+		return errInvalidTagKey
+	}
+	if utf8.RuneCountInString(value) > 256 || strings.Contains(value, "&") {
+		return errInvalidTagValue
+	}
+	return nil
+}
+
+// parseObjectTags parses an object's tags as the object layer stores them, which is a query string
+// like "key1=value1&key2=value2". Like when they're written, the tags are checked with checkTag.
+func parseObjectTags(query string) (objectlayer.Tags, error) {
+	values, err := url.ParseQuery(query)
+	if err != nil {
 		return nil, err
 	}
-	return t, validateTags(t.ToMap(), isObject)
+	tags := make(objectlayer.Tags, len(values))
+	for key := range values {
+		value := values.Get(key)
+		if err := checkTag(key, value); err != nil {
+			return nil, err
+		}
+		tags[key] = value
+	}
+	if len(tags) > maxObjectTags {
+		return nil, errTooManyObjectTags
+	}
+	return tags, nil
+}
+
+// encodeObjectTags encodes an object's tags as the object layer stores them, as a query string
+// sorted by key.
+func encodeObjectTags(tags objectlayer.Tags) string {
+	values := make(url.Values, len(tags))
+	for key, value := range tags {
+		values.Set(key, value)
+	}
+	return values.Encode()
 }
 
 // parseObjectLockConfigXML parses an ObjectLockConfiguration XML document. Like S3, any root element
 // is accepted, but unknown and repeated elements are refused as MalformedXML.
-func parseObjectLockConfigXML(data []byte) (*objectlock.Config, error) {
+func parseObjectLockConfigXML(data []byte) (*objectlayer.ObjectLockConfig, error) {
 	type retention struct {
 		Text    string `xml:",chardata"`
 		Mode    []string
@@ -319,22 +370,7 @@ func parseObjectLockConfigXML(data []byte) (*objectlock.Config, error) {
 		return nil, apierr.CodeMalformedXML
 	}
 
-	// The configuration is passed to minio's parser in a canonical document for its validation.
-	type canonicalRetention struct {
-		Mode  string  `xml:"Mode,omitempty"`
-		Days  *string `xml:"Days,omitempty"`
-		Years *string `xml:"Years,omitempty"`
-	}
-	var canonical struct {
-		XMLName           xml.Name `xml:"ObjectLockConfiguration"`
-		ObjectLockEnabled *string  `xml:"ObjectLockEnabled,omitempty"`
-		Rule              *struct {
-			DefaultRetention canonicalRetention
-		} `xml:"Rule,omitempty"`
-	}
-	if len(doc.ObjectLockEnabled) == 1 {
-		canonical.ObjectLockEnabled = &doc.ObjectLockEnabled[0]
-	}
+	var config objectlayer.ObjectLockConfig
 	for _, rule := range doc.Rule {
 		if len(rule.DefaultRetention) != 1 || len(rule.Unknown) > 0 || hasText(rule.Text) {
 			return nil, apierr.CodeMalformedXML
@@ -343,32 +379,74 @@ func parseObjectLockConfigXML(data []byte) (*objectlock.Config, error) {
 		if len(r.Mode) > 1 || len(r.Days) > 1 || len(r.Years) > 1 || len(r.Unknown) > 0 || hasText(r.Text) {
 			return nil, apierr.CodeMalformedXML
 		}
-		var c canonicalRetention
+		var mode objectlayer.RetentionMode
 		if len(r.Mode) == 1 {
-			c.Mode = r.Mode[0]
-		}
-		if len(r.Days) == 1 {
-			c.Days = &r.Days[0]
-		}
-		if len(r.Years) == 1 {
-			c.Years = &r.Years[0]
+			mode = objectlayer.RetentionMode(r.Mode[0])
 		}
 		// S3 refuses a valid mode without a period as an invalid request rather than MalformedXML.
-		if objectlock.RetMode(c.Mode).Valid() && c.Days == nil && c.Years == nil {
+		if mode.Valid() && len(r.Days) == 0 && len(r.Years) == 0 {
 			return nil, apierr.CodeMissingDefaultRetentionPeriod
 		}
-		canonical.Rule = &struct{ DefaultRetention canonicalRetention }{c}
+		retention, err := parseDefaultRetention(mode, r.Days, r.Years)
+		if err != nil {
+			return nil, err
+		}
+		config.Rule = &objectlayer.ObjectLockRule{DefaultRetention: retention}
 	}
-	data, err := xml.Marshal(canonical)
-	if err != nil {
-		return nil, err
+	if len(doc.ObjectLockEnabled) != 1 || doc.ObjectLockEnabled[0] != "Enabled" {
+		return nil, apierr.CodeMalformedXML
 	}
-	return objectlock.ParseObjectLockConfig(bytes.NewReader(data))
+	config.ObjectLockEnabled = doc.ObjectLockEnabled[0]
+	return &config, nil
+}
+
+// The longest default retention periods, like S3.
+const (
+	maxDefaultRetentionDays  = 36500
+	maxDefaultRetentionYears = 100
+)
+
+// parseDefaultRetention parses a DefaultRetention element with a mode and either Days or Years.
+func parseDefaultRetention(mode objectlayer.RetentionMode, days, years []string) (objectlayer.DefaultRetention, error) {
+	// A period is parsed like encoding/xml parses an integer: surrounding whitespace is ignored and
+	// an empty element is 0.
+	parsePeriod := func(values []string) (*int32, error) {
+		if len(values) == 0 {
+			return nil, nil
+		}
+		var period int32
+		if values[0] != "" {
+			n, err := strconv.ParseInt(strings.TrimSpace(values[0]), 10, 32)
+			if err != nil {
+				return nil, apierr.CodeMalformedXML
+			}
+			period = int32(n)
+		}
+		return &period, nil
+	}
+	retention := objectlayer.DefaultRetention{Mode: mode}
+	var err error
+	if retention.Days, err = parsePeriod(days); err != nil {
+		return objectlayer.DefaultRetention{}, err
+	}
+	if retention.Years, err = parsePeriod(years); err != nil {
+		return objectlayer.DefaultRetention{}, err
+	}
+
+	switch {
+	case !mode.Valid(), retention.Days == nil && retention.Years == nil, retention.Days != nil && retention.Years != nil:
+		return objectlayer.DefaultRetention{}, apierr.CodeMalformedXML
+	case retention.Days != nil && *retention.Days <= 0, retention.Years != nil && *retention.Years <= 0:
+		return objectlayer.DefaultRetention{}, apierr.CodeDefaultRetentionPeriodNotPositive
+	case retention.Days != nil && *retention.Days > maxDefaultRetentionDays, retention.Years != nil && *retention.Years > maxDefaultRetentionYears:
+		return objectlayer.DefaultRetention{}, apierr.CodeDefaultRetentionPeriodTooLarge
+	}
+	return retention, nil
 }
 
 // parseRetentionXML parses a Retention XML document. Like S3, any root element is accepted, but
 // unknown and repeated elements are refused as MalformedXML.
-func parseRetentionXML(data []byte) (*objectlock.ObjectRetention, error) {
+func parseRetentionXML(data []byte) (*objectlayer.ObjectRetention, error) {
 	var doc struct {
 		Text            string `xml:",chardata"`
 		Mode            []string
@@ -382,27 +460,27 @@ func parseRetentionXML(data []byte) (*objectlock.ObjectRetention, error) {
 		return nil, apierr.CodeMalformedXML
 	}
 
-	// The retention is passed to minio's parser in a canonical document for its validation.
-	var canonical struct {
-		XMLName         xml.Name `xml:"Retention"`
-		Mode            *string  `xml:"Mode,omitempty"`
-		RetainUntilDate string   `xml:"RetainUntilDate,omitempty"`
-	}
+	var retention objectlayer.ObjectRetention
 	if len(doc.Mode) == 1 {
-		canonical.Mode = &doc.Mode[0]
+		retention.Mode = objectlayer.RetentionMode(doc.Mode[0])
 	}
 	if len(doc.RetainUntilDate) == 1 {
 		date, err := parseRetainUntilDate(doc.RetainUntilDate[0])
 		if err != nil {
 			return nil, err
 		}
-		canonical.RetainUntilDate = date.Format(time.RFC3339Nano)
+		retention.RetainUntilDate = date
 	}
-	data, err := xml.Marshal(canonical)
-	if err != nil {
-		return nil, err
+
+	// A mode needs a date and a date needs a mode. Without either, the retention is removed.
+	hasDate := !retention.RetainUntilDate.IsZero()
+	switch {
+	case retention.Mode != "" && !retention.Mode.Valid(), retention.Mode.Valid() != hasDate:
+		return nil, apierr.CodeMalformedXML
+	case hasDate && retention.RetainUntilDate.Before(time.Now()):
+		return nil, apierr.CodeRetainUntilDateInPast
 	}
-	return objectlock.ParseObjectRetention(bytes.NewReader(data))
+	return &retention, nil
 }
 
 // parseRetainUntilDate parses a RetainUntilDate element like S3: in RFC 3339, or without a time zone
@@ -420,7 +498,7 @@ func parseRetainUntilDate(value string) (time.Time, error) {
 
 // parseLegalHoldXML parses a LegalHold XML document. Like S3, any root element is accepted, but
 // unknown and repeated elements are refused as MalformedXML.
-func parseLegalHoldXML(data []byte) (*objectlock.ObjectLegalHold, error) {
+func parseLegalHoldXML(data []byte) (*objectlayer.ObjectLegalHold, error) {
 	var doc struct {
 		Text    string `xml:",chardata"`
 		Status  []string
@@ -433,17 +511,14 @@ func parseLegalHoldXML(data []byte) (*objectlock.ObjectLegalHold, error) {
 		return nil, apierr.CodeMalformedXML
 	}
 
-	// The legal hold is passed to minio's parser in a canonical document for its validation.
-	var canonical struct {
-		XMLName xml.Name `xml:"LegalHold"`
-		Status  []string `xml:"Status"`
+	var legalHold objectlayer.ObjectLegalHold
+	if len(doc.Status) == 1 {
+		legalHold.Status = objectlayer.LegalHoldStatus(doc.Status[0])
 	}
-	canonical.Status = doc.Status
-	data, err := xml.Marshal(canonical)
-	if err != nil {
-		return nil, err
+	if !legalHold.Status.Valid() {
+		return nil, apierr.CodeMalformedXML
 	}
-	return objectlock.ParseObjectLegalHold(bytes.NewReader(data))
+	return &legalHold, nil
 }
 
 // versionNotFound returns err as objectlayer.VersionNotFound if it reports a missing object although
@@ -520,7 +595,7 @@ func checkUploadPartHeaders(h http.Header, isCopy bool) error {
 	return nil
 }
 
-// validateTags checks the tag rules that minio-go doesn't: the reserved aws: prefix and allowed characters.
+// validateTags checks the tag rules that checkTag doesn't: the reserved aws: prefix and allowed characters.
 func validateTags(tagMap map[string]string, isObject bool) error {
 	for key, value := range tagMap {
 		if strings.HasPrefix(key, "aws:") {
@@ -959,57 +1034,68 @@ func s3EncodeName(name string, encodingType string) (result string) {
 	return name
 }
 
-func parseObjectLockHeaders(h http.Header) (retMode objectlock.RetMode, retDate objectlock.RetentionDate, legalHold objectlock.ObjectLegalHold, err error) {
-	retentionRequested := objectlock.IsObjectLockRetentionRequested(h)
-	legalHoldRequested := objectlock.IsObjectLockLegalHoldRequested(h)
+// governanceBypassSet returns whether h asks to bypass governance mode retention.
+func governanceBypassSet(h http.Header) bool {
+	return strings.EqualFold(h.Get(xhttp.AmzObjectLockBypassRetGovernance), "true")
+}
 
-	// The headers are checked like S3, in its order, which unlike minio's parsers doesn't accept
-	// lower case values and answers InvalidArgument.
-	fail := func(err error) (objectlock.RetMode, objectlock.RetentionDate, objectlock.ObjectLegalHold, error) {
-		return "", objectlock.RetentionDate{}, objectlock.ObjectLegalHold{}, err
+// removeObjectLockMetadata removes the object lock entries of metadata, which are set from a
+// request's headers rather than copied.
+func removeObjectLockMetadata(metadata map[string]string) {
+	for _, key := range []string{xhttp.AmzObjectLockMode, xhttp.AmzObjectLockRetainUntilDate, xhttp.AmzObjectLockLegalHold} {
+		delete(metadata, key)
+		delete(metadata, strings.ToLower(key))
+	}
+}
+
+// parseObjectLockHeaders parses the object lock headers of a request that writes an object. The
+// mode is empty if the request doesn't ask for a retention, and the legal hold status is empty if it
+// doesn't ask for a legal hold.
+func parseObjectLockHeaders(h http.Header) (retMode objectlayer.RetentionMode, retDate time.Time, legalHold objectlayer.ObjectLegalHold, err error) {
+	retentionRequested := hasAnyHeader(h, xhttp.AmzObjectLockMode, xhttp.AmzObjectLockRetainUntilDate)
+	legalHoldRequested := hasAnyHeader(h, xhttp.AmzObjectLockLegalHold)
+
+	// The headers are checked like S3, in its order, which doesn't accept lower case values and
+	// answers InvalidArgument.
+	fail := func(err error) (objectlayer.RetentionMode, time.Time, objectlayer.ObjectLegalHold, error) {
+		return "", time.Time{}, objectlayer.ObjectLegalHold{}, err
 	}
 	switch {
-	case len(h.Values(objectlock.AmzObjectLockMode)) > 1:
+	case len(h.Values(xhttp.AmzObjectLockMode)) > 1:
 		return fail(apierr.CodeMultipleWORMModes)
-	case len(h.Values(objectlock.AmzObjectLockLegalHold)) > 1:
+	case len(h.Values(xhttp.AmzObjectLockLegalHold)) > 1:
 		return fail(apierr.CodeMultipleWORMLegalHolds)
-	case len(h.Values(objectlock.AmzObjectLockRetainUntilDate)) > 1:
+	case len(h.Values(xhttp.AmzObjectLockRetainUntilDate)) > 1:
 		return fail(apierr.CodeMultipleWORMRetentionDates)
 	}
 
-	if retentionRequested && (len(h.Values(objectlock.AmzObjectLockMode)) == 0 || len(h.Values(objectlock.AmzObjectLockRetainUntilDate)) == 0) {
+	if retentionRequested && (len(h.Values(xhttp.AmzObjectLockMode)) == 0 || len(h.Values(xhttp.AmzObjectLockRetainUntilDate)) == 0) {
 		return fail(apierr.CodeObjectLockHeadersRequiredTogether)
 	}
 
-	if legalHoldRequested {
-		if status := h.Get(objectlock.AmzObjectLockLegalHold); status != string(objectlock.LegalHoldOn) && status != string(objectlock.LegalHoldOff) {
-			return fail(apierr.CodeInvalidLegalHoldHeader)
-		}
+	status := objectlayer.LegalHoldStatus(h.Get(xhttp.AmzObjectLockLegalHold))
+	if legalHoldRequested && !status.Valid() {
+		return fail(apierr.CodeInvalidLegalHoldHeader)
 	}
 
 	if retentionRequested {
-		date, err := time.Parse(time.RFC3339, h.Get(objectlock.AmzObjectLockRetainUntilDate))
+		date, err := time.Parse(time.RFC3339, h.Get(xhttp.AmzObjectLockRetainUntilDate))
 		if err != nil {
 			return fail(apierr.CodeInvalidRetainUntilDateHeader)
 		}
-		// minio's parser would report the mode first.
 		if date.Before(time.Now()) {
-			return fail(objectlock.ErrPastObjectLockRetainDate)
+			return fail(apierr.CodeRetainUntilDateInPast)
 		}
-		if !slices.Contains([]string{string(objectlock.RetGovernance), string(objectlock.RetCompliance)}, h.Get(objectlock.AmzObjectLockMode)) {
+		retMode = objectlayer.RetentionMode(h.Get(xhttp.AmzObjectLockMode))
+		if !retMode.Valid() {
 			return fail(apierr.CodeUnknownWORMModeDirective)
 		}
-		if retMode, retDate, err = objectlock.ParseObjectLockRetentionHeaders(h); err != nil {
-			return fail(err)
-		}
 		// S3 keeps the date in milliseconds.
-		retDate.Time = retDate.Truncate(time.Millisecond)
+		retDate = date.Truncate(time.Millisecond)
 	}
 
 	if legalHoldRequested {
-		if legalHold, err = objectlock.ParseObjectLockLegalHoldHeaders(h); err != nil {
-			return fail(err)
-		}
+		legalHold = objectlayer.ObjectLegalHold{XMLNS: s3XMLNS, Status: status}
 	}
 
 	return retMode, retDate, legalHold, nil

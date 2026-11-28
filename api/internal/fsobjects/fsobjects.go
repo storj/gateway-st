@@ -97,9 +97,20 @@ func New(root string) *Layer {
 
 var _ objectlayer.ObjectLayer = (*Layer)(nil)
 
+// tagging is the stored encoding of a bucket's tags, S3's Tagging document.
+type tagging struct {
+	XMLName xml.Name     `xml:"Tagging"`
+	Tags    []taggingTag `xml:"TagSet>Tag"`
+}
+
+type taggingTag struct {
+	Key   string
+	Value string
+}
+
 type bucketMeta struct {
 	Created time.Time
-	// Tags is the XML encoding of the bucket's tags, or empty if it has none.
+	// Tags is the bucket's tags encoded as a tagging, or empty if it has none.
 	Tags []byte `json:",omitempty"`
 	// Versioning is empty if versioning was never enabled. Like in Storj, a bucket can't become
 	// unversioned again.
@@ -810,7 +821,7 @@ func (l *Layer) SetBucketVersioning(ctx context.Context, bucket string, v *objec
 	if err != nil {
 		return err
 	}
-	if v.Suspended() && meta.ObjectLock {
+	if v.Status == objectlayer.VersioningSuspended && meta.ObjectLock {
 		return ErrInvalidBucketStateObjectLock
 	}
 	meta.Versioning = v.Status
@@ -831,7 +842,7 @@ func (l *Layer) GetBucketVersioning(ctx context.Context, bucket string) (*object
 }
 
 // GetBucketTagging returns a bucket's tags.
-func (l *Layer) GetBucketTagging(ctx context.Context, bucket string) (*objectlayer.Tags, error) {
+func (l *Layer) GetBucketTagging(ctx context.Context, bucket string) (objectlayer.Tags, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -842,15 +853,19 @@ func (l *Layer) GetBucketTagging(ctx context.Context, bucket string) (*objectlay
 	if len(meta.Tags) == 0 {
 		return nil, objectlayer.BucketTaggingNotFound{Bucket: bucket}
 	}
-	var tags objectlayer.Tags
-	if err := xml.Unmarshal(meta.Tags, &tags); err != nil {
+	var stored tagging
+	if err := xml.Unmarshal(meta.Tags, &stored); err != nil {
 		return nil, err
 	}
-	return &tags, nil
+	tags := make(objectlayer.Tags, len(stored.Tags))
+	for _, tag := range stored.Tags {
+		tags[tag.Key] = tag.Value
+	}
+	return tags, nil
 }
 
 // SetBucketTagging replaces a bucket's tags, or removes them if tags is nil.
-func (l *Layer) SetBucketTagging(ctx context.Context, bucket string, tags *objectlayer.Tags) error {
+func (l *Layer) SetBucketTagging(ctx context.Context, bucket string, tags objectlayer.Tags) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -860,7 +875,11 @@ func (l *Layer) SetBucketTagging(ctx context.Context, bucket string, tags *objec
 	}
 	meta.Tags = nil
 	if tags != nil {
-		if meta.Tags, err = xml.Marshal(tags); err != nil {
+		var stored tagging
+		for _, key := range slices.Sorted(maps.Keys(tags)) {
+			stored.Tags = append(stored.Tags, taggingTag{Key: key, Value: tags[key]})
+		}
+		if meta.Tags, err = xml.Marshal(stored); err != nil {
 			return err
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/hex"
+	"encoding/xml"
 	"errors"
 	"io"
 	"net/http"
@@ -23,6 +24,9 @@ import (
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/gateway/miniogw/minioobjectlayer"
 	minio "storj.io/minio/cmd"
+	objectlock "storj.io/minio/pkg/bucket/object/lock"
+	"storj.io/minio/pkg/bucket/versioning"
+	"storj.io/minio/pkg/event"
 	"storj.io/minio/pkg/hash"
 )
 
@@ -39,6 +43,9 @@ type fakeLayer struct {
 	err error
 	// put is what PutObject read, and putMD5 the MD5 that its reader computed.
 	put, putMD5 string
+	// events is the notification configuration that SetBucketNotificationConfig got, and that
+	// GetBucketNotificationConfig returns.
+	events *objectlayer.EventConfig
 }
 
 func (f *fakeLayer) DeleteBucket(ctx context.Context, bucket string, forceDelete bool) error {
@@ -47,6 +54,15 @@ func (f *fakeLayer) DeleteBucket(ctx context.Context, bucket string, forceDelete
 
 func (f *fakeLayer) DeleteObjects(ctx context.Context, bucket string, objects []objectlayer.ObjectToDelete, opts objectlayer.ObjectOptions) ([]objectlayer.DeletedObject, []objectlayer.DeleteObjectsError, error) {
 	return nil, []objectlayer.DeleteObjectsError{{ObjectName: objects[0].ObjectName, Error: f.err}}, nil
+}
+
+func (f *fakeLayer) SetBucketNotificationConfig(ctx context.Context, bucket string, config *objectlayer.EventConfig) error {
+	f.events = config
+	return nil
+}
+
+func (f *fakeLayer) GetBucketNotificationConfig(ctx context.Context, bucket string) (*objectlayer.EventConfig, error) {
+	return f.events, nil
 }
 
 func (f *fakeLayer) GetObjectInfo(ctx context.Context, bucket, object string, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
@@ -130,16 +146,16 @@ func TestObjectOptions(t *testing.T) {
 	ctx := testcontext.New(t)
 
 	fake := &fakeLayer{}
-	retention := &objectlayer.ObjectRetention{Mode: objectlayer.RetentionCompliance}
-	legalHold := objectlayer.LegalHoldOn
+	retainUntil := time.Unix(2, 0)
+	minioLegalHold := objectlock.LegalHoldOn
 	var opts minio.ObjectOptions
 	opts.VersionID = "version"
 	opts.PostPolicy.Expiration = time.Unix(1, 0)
 	opts.PostPolicy.Conditions.Items = []minio.PostPolicyCondition{{Operator: "eq", Key: "$key", Value: "object"}}
 	opts.PostPolicy.Conditions.ContentLengthRange = minio.ContentLengthRange{Min: 1, Max: 2, Valid: true}
-	opts.Retention = retention
+	opts.Retention = &objectlock.ObjectRetention{Mode: objectlock.RetCompliance, RetainUntilDate: objectlock.RetentionDate{Time: retainUntil}}
 	opts.BypassGovernanceRetention = true
-	opts.LegalHold = &legalHold
+	opts.LegalHold = &minioLegalHold
 	opts.IfNoneMatch = []string{"*"}
 	opts.UserDefined = map[string]string{"key": "value"}
 	opts.PartNumber = 3
@@ -148,6 +164,7 @@ func TestObjectOptions(t *testing.T) {
 	_, err := minioobjectlayer.New(fake).PutObject(ctx, "bucket", "object", nil, opts)
 	require.NoError(t, err)
 
+	legalHold := objectlayer.LegalHoldOn
 	assert.Equal(t, objectlayer.ObjectOptions{
 		VersionID: "version",
 		PostPolicy: objectlayer.PostPolicyForm{
@@ -157,7 +174,7 @@ func TestObjectOptions(t *testing.T) {
 				ContentLengthRange: objectlayer.ContentLengthRange{Min: 1, Max: 2, Valid: true},
 			},
 		},
-		Retention:                 retention,
+		Retention:                 &objectlayer.ObjectRetention{Mode: objectlayer.RetentionCompliance, RetainUntilDate: retainUntil},
 		BypassGovernanceRetention: true,
 		LegalHold:                 &legalHold,
 		IfNoneMatch:               []string{"*"},
@@ -232,6 +249,8 @@ func TestErrors(t *testing.T) {
 		{objectlayer.NotImplemented{Message: "m"}, minio.NotImplemented{Message: "m"}},
 		{objectlayer.OperationTimedOut{}, minio.OperationTimedOut{}},
 		{objectlayer.PreConditionFailed{}, minio.PreConditionFailed{}},
+		{apierr.CodeMalformedXML, objectlock.ErrMalformedXML},
+		{apierr.CodeUnknownWORMModeDirective, objectlock.ErrUnknownWORMModeDirective},
 		// Other errors, such as ones that implement minio.APIErrorProvider, are returned as they
 		// are.
 		{apierr.CodeInternal, apierr.CodeInternal},
@@ -259,4 +278,92 @@ func TestPutObjReader(t *testing.T) {
 	sum := md5.Sum([]byte("data"))
 	require.Equal(t, "data", fake.put)
 	require.Equal(t, hex.EncodeToString(sum[:]), fake.putMD5)
+}
+
+func TestNotificationConfig(t *testing.T) {
+	ctx := testcontext.New(t)
+
+	minioConfig := &event.Config{}
+	var topic event.Topic
+	topic.ID = "id"
+	topic.ARN = event.ARN{AccountID: "project", ResourceID: "topic"}
+	topic.Events = []event.Name{event.ObjectCreatedPut}
+	topic.Filter = event.S3Key{RuleList: event.FilterRuleList{Rules: []event.FilterRule{{Name: "prefix", Value: "p/"}}}}
+	minioConfig.TopicList = []event.Topic{topic}
+
+	fake := &fakeLayer{}
+	layer := minioobjectlayer.New(fake)
+	require.NoError(t, layer.SetBucketNotificationConfig(ctx, "bucket", minioConfig))
+	require.Equal(t, &objectlayer.EventConfig{TopicList: []objectlayer.EventTopic{{
+		ID:     "id",
+		Filter: objectlayer.EventFilter{Rules: []objectlayer.EventFilterRule{{Name: "prefix", Value: "p/"}}},
+		Events: []objectlayer.EventName{"s3:ObjectCreated:Put"},
+		ARN:    objectlayer.EventARN{AccountID: "project", ResourceID: "topic"},
+	}}}, fake.events)
+
+	got, err := layer.GetBucketNotificationConfig(ctx, "bucket")
+	require.NoError(t, err)
+	require.Equal(t, minioConfig, got)
+
+	// An event name that the satellite doesn't accept is answered like minio's parser answers an
+	// unknown one.
+	fake.events = nil
+	minioConfig.TopicList[0].Events = []event.Name{event.ObjectAccessedGet}
+	err = layer.SetBucketNotificationConfig(ctx, "bucket", minioConfig)
+	require.Equal(t, &event.ErrInvalidEventName{Name: "s3:ObjectAccessed:Get"}, err)
+	require.Nil(t, fake.events)
+	require.Equal(t, "A specified event is not supported for notifications.", minio.ToAPIError(ctx, err).Description)
+}
+
+// TestXMLLikeMinio checks that the api package encodes the configurations that it gets from the
+// object layer like minio's handlers do.
+func TestXMLLikeMinio(t *testing.T) {
+	encode := func(v any) string {
+		data, err := xml.Marshal(v)
+		require.NoError(t, err)
+		return string(data)
+	}
+	const xmlns = "http://s3.amazonaws.com/doc/2006-03-01/"
+
+	var topic event.Topic
+	topic.ID = "id"
+	topic.ARN = event.ARN{AccountID: "project", ResourceID: "topic"}
+	topic.Events = []event.Name{event.ObjectCreatedPut, event.ObjectRemovedAll}
+	topic.Filter = event.S3Key{RuleList: event.FilterRuleList{Rules: []event.FilterRule{{Name: "prefix", Value: "p/"}, {Name: "suffix", Value: ".jpg"}}}}
+	var unfiltered event.Topic
+	unfiltered.ARN = event.ARN{ResourceID: "@log"}
+	unfiltered.Events = []event.Name{event.ObjectCreatedAll}
+	require.Equal(t,
+		encode(&event.Config{XMLNS: xmlns, TopicList: []event.Topic{topic, unfiltered}}),
+		encode(&objectlayer.EventConfig{XMLNS: xmlns, TopicList: []objectlayer.EventTopic{{
+			ID:     "id",
+			Filter: objectlayer.EventFilter{Rules: []objectlayer.EventFilterRule{{Name: "prefix", Value: "p/"}, {Name: "suffix", Value: ".jpg"}}},
+			Events: []objectlayer.EventName{"s3:ObjectCreated:Put", "s3:ObjectRemoved:*"},
+			ARN:    objectlayer.EventARN{AccountID: "project", ResourceID: "topic"},
+		}, {
+			Events: []objectlayer.EventName{"s3:ObjectCreated:*"},
+			ARN:    objectlayer.EventARN{ResourceID: "@log"},
+		}}}))
+	require.Equal(t, encode(&event.Config{XMLNS: xmlns}), encode(&objectlayer.EventConfig{XMLNS: xmlns}))
+
+	days := int32(3)
+	minioLock := &objectlock.Config{XMLNS: xmlns, ObjectLockEnabled: "Enabled"}
+	minioLock.Rule = &struct {
+		DefaultRetention objectlock.DefaultRetention `xml:"DefaultRetention"`
+	}{objectlock.DefaultRetention{Mode: objectlock.RetGovernance, Days: &days}}
+	require.Equal(t, encode(minioLock), encode(&objectlayer.ObjectLockConfig{
+		XMLNS:             xmlns,
+		ObjectLockEnabled: "Enabled",
+		Rule:              &objectlayer.ObjectLockRule{DefaultRetention: objectlayer.DefaultRetention{Mode: objectlayer.RetentionGovernance, Days: &days}},
+	}))
+	require.Equal(t, encode(&objectlock.Config{XMLNS: xmlns, ObjectLockEnabled: "Enabled"}),
+		encode(&objectlayer.ObjectLockConfig{XMLNS: xmlns, ObjectLockEnabled: "Enabled"}))
+
+	require.Equal(t, encode(&objectlock.ObjectLegalHold{XMLNS: xmlns, Status: objectlock.LegalHoldOn}),
+		encode(&objectlayer.ObjectLegalHold{XMLNS: xmlns, Status: objectlayer.LegalHoldOn}))
+
+	for _, status := range []versioning.State{"", versioning.Enabled, versioning.Suspended} {
+		require.Equal(t, encode(&versioning.Versioning{XMLNS: xmlns, Status: status}),
+			encode(&objectlayer.Versioning{XMLNS: xmlns, Status: objectlayer.VersioningState(status)}))
+	}
 }

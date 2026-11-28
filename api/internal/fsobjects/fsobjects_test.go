@@ -7,10 +7,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/md5"
+	"encoding/json"
 	"hash"
 	"io"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -181,6 +184,26 @@ func put(t *testing.T, layer *fsobjects.Layer, bucket, key string, opts objectla
 	return info
 }
 
+// TestBucketTaggingStorage checks that a bucket's tags are stored as S3's Tagging document, which
+// data directories already hold.
+func TestBucketTaggingStorage(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	layer := fsobjects.New(root)
+	require.NoError(t, layer.MakeBucketWithLocation(ctx, "bucket", objectlayer.BucketOptions{}))
+	require.NoError(t, layer.SetBucketTagging(ctx, "bucket", objectlayer.Tags{"b": "2", "a": "1"}))
+
+	data, err := os.ReadFile(filepath.Join(root, "bucket", "bucket.json"))
+	require.NoError(t, err)
+	var meta struct{ Tags []byte }
+	require.NoError(t, json.Unmarshal(data, &meta))
+	require.Equal(t, "<Tagging><TagSet><Tag><Key>a</Key><Value>1</Value></Tag><Tag><Key>b</Key><Value>2</Value></Tag></TagSet></Tagging>", string(meta.Tags))
+
+	tags, err := layer.GetBucketTagging(ctx, "bucket")
+	require.NoError(t, err)
+	require.Equal(t, objectlayer.Tags{"a": "1", "b": "2"}, tags)
+}
+
 func TestVersioning(t *testing.T) {
 	ctx := t.Context()
 	layer := fsobjects.New(t.TempDir())
@@ -262,7 +285,7 @@ func TestObjectLock(t *testing.T) {
 	err = layer.SetBucketVersioning(ctx, "locked", &objectlayer.Versioning{Status: objectlayer.VersioningSuspended})
 	require.ErrorIs(t, err, fsobjects.ErrInvalidBucketStateObjectLock)
 
-	future := objectlayer.RetentionDate{Time: time.Now().Add(time.Hour)}
+	future := time.Now().Add(time.Hour)
 	governance := &objectlayer.ObjectRetention{Mode: objectlayer.RetentionGovernance, RetainUntilDate: future}
 	info := put(t, layer, "locked", "key", objectlayer.ObjectOptions{Retention: governance})
 	require.Equal(t, "GOVERNANCE", info.UserDefined["x-amz-object-lock-mode"])
@@ -272,7 +295,7 @@ func TestObjectLock(t *testing.T) {
 	version := objectlayer.ObjectOptions{VersionID: info.VersionID}
 	_, err = layer.DeleteObject(ctx, "locked", "key", version)
 	require.ErrorIs(t, err, fsobjects.ErrObjectProtected)
-	shorter := &objectlayer.ObjectRetention{Mode: objectlayer.RetentionGovernance, RetainUntilDate: objectlayer.RetentionDate{Time: future.Add(-time.Minute)}}
+	shorter := &objectlayer.ObjectRetention{Mode: objectlayer.RetentionGovernance, RetainUntilDate: future.Add(-time.Minute)}
 	err = layer.SetObjectRetention(ctx, "locked", "key", info.VersionID, objectlayer.ObjectOptions{Retention: shorter})
 	require.ErrorIs(t, err, fsobjects.ErrObjectProtected)
 	require.NoError(t, layer.SetObjectRetention(ctx, "locked", "key", info.VersionID, objectlayer.ObjectOptions{Retention: shorter, BypassGovernanceRetention: true}))
@@ -291,22 +314,20 @@ func TestObjectLock(t *testing.T) {
 	info = put(t, layer, "locked", "key", objectlayer.ObjectOptions{Retention: compliance})
 	err = layer.SetObjectRetention(ctx, "locked", "key", info.VersionID, objectlayer.ObjectOptions{Retention: governance, BypassGovernanceRetention: true})
 	require.ErrorIs(t, err, fsobjects.ErrObjectProtected)
-	longer := &objectlayer.ObjectRetention{Mode: objectlayer.RetentionCompliance, RetainUntilDate: objectlayer.RetentionDate{Time: future.Add(time.Hour)}}
+	longer := &objectlayer.ObjectRetention{Mode: objectlayer.RetentionCompliance, RetainUntilDate: future.Add(time.Hour)}
 	require.NoError(t, layer.SetObjectRetention(ctx, "locked", "key", info.VersionID, objectlayer.ObjectOptions{Retention: longer}))
 
 	// New versions get the default retention.
 	days := int32(1)
 	require.NoError(t, layer.SetObjectLockConfig(ctx, "locked", &objectlayer.ObjectLockConfig{
 		ObjectLockEnabled: "Enabled",
-		Rule: &struct {
-			DefaultRetention objectlayer.DefaultRetention `xml:"DefaultRetention"`
-		}{objectlayer.DefaultRetention{Mode: objectlayer.RetentionGovernance, Days: &days}},
+		Rule:              &objectlayer.ObjectLockRule{DefaultRetention: objectlayer.DefaultRetention{Mode: objectlayer.RetentionGovernance, Days: &days}},
 	}))
 	info = put(t, layer, "locked", "other", objectlayer.ObjectOptions{})
 	retention, err := layer.GetObjectRetention(ctx, "locked", "other", info.VersionID)
 	require.NoError(t, err)
 	require.Equal(t, objectlayer.RetentionGovernance, retention.Mode)
-	require.WithinDuration(t, time.Now().AddDate(0, 0, 1), retention.RetainUntilDate.Time, time.Minute)
+	require.WithinDuration(t, time.Now().AddDate(0, 0, 1), retention.RetainUntilDate, time.Minute)
 
 	// Object lock settings need object lock enabled.
 	put(t, layer, "plain", "key", objectlayer.ObjectOptions{})

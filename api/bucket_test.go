@@ -27,10 +27,6 @@ import (
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/gateway/miniogw"
-	objectlock "storj.io/minio/pkg/bucket/object/lock"
-	"storj.io/minio/pkg/bucket/versioning"
-	"storj.io/minio/pkg/event"
-	"storj.io/minio/pkg/tags"
 )
 
 // bucketObjectLayer extends fakeObjectLayer with the bucket-level methods used by these tests.
@@ -38,7 +34,7 @@ type bucketObjectLayer struct {
 	*fakeObjectLayer
 
 	makeBucketWithLocation func(ctx context.Context, bucket string, opts objectlayer.BucketOptions) error
-	setBucketTagging       func(ctx context.Context, bucket string, t *tags.Tags) error
+	setBucketTagging       func(ctx context.Context, bucket string, t objectlayer.Tags) error
 	getBucketInfo          func(ctx context.Context, bucket string) (objectlayer.BucketInfo, error)
 	listObjects            func(ctx context.Context, bucket, prefix, marker, delimiter string, maxKeys int) (objectlayer.ListObjectsInfo, error)
 	listObjectVersions     func(ctx context.Context, bucket, prefix, marker, versionMarker, delimiter string, maxKeys int) (objectlayer.ListObjectVersionsInfo, error)
@@ -222,15 +218,15 @@ func TestCreateBucketLocation(t *testing.T) {
 	require.Contains(t, resp.Body, "<Code>InvalidLocationConstraint</Code>")
 }
 
-func (f *bucketObjectLayer) SetBucketTagging(ctx context.Context, bucket string, t *tags.Tags) error {
+func (f *bucketObjectLayer) SetBucketTagging(ctx context.Context, bucket string, t objectlayer.Tags) error {
 	return f.setBucketTagging(ctx, bucket, t)
 }
 
 func TestPutBucketTaggingUnknownContentLength(t *testing.T) {
-	var got *tags.Tags
+	var got objectlayer.Tags
 	objectAPI := &bucketObjectLayer{
 		fakeObjectLayer: &fakeObjectLayer{},
-		setBucketTagging: func(_ context.Context, _ string, t *tags.Tags) error {
+		setBucketTagging: func(_ context.Context, _ string, t objectlayer.Tags) error {
 			got = t
 			return nil
 		},
@@ -249,7 +245,7 @@ func TestPutBucketTaggingUnknownContentLength(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	require.NotNil(t, got)
-	require.Equal(t, "k=v", got.String())
+	require.Equal(t, objectlayer.Tags{"k": "v"}, got)
 }
 
 func TestListObjectsV2(t *testing.T) {
@@ -287,18 +283,23 @@ func TestListObjectsV2(t *testing.T) {
 // putTagsLayer records the tags set on a bucket or an object.
 type putTagsLayer struct {
 	*fakeObjectLayer
-	got *tags.Tags
+	// got is the tags as a query string sorted by key, or nil if none were set.
+	got *string
 }
 
-func (l *putTagsLayer) SetBucketTagging(_ context.Context, _ string, t *tags.Tags) error {
-	l.got = t
+func (l *putTagsLayer) SetBucketTagging(_ context.Context, _ string, t objectlayer.Tags) error {
+	values := make(url.Values)
+	for key, value := range t {
+		values.Set(key, value)
+	}
+	encoded := values.Encode()
+	l.got = &encoded
 	return nil
 }
 
 func (l *putTagsLayer) PutObjectTags(_ context.Context, bucket, object, t string, _ objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
-	var err error
-	l.got, err = tags.ParseObjectTags(t)
-	return objectlayer.ObjectInfo{Bucket: bucket, Name: object}, err
+	l.got = &t
+	return objectlayer.ObjectInfo{Bucket: bucket, Name: object}, nil
 }
 
 // TestPutTaggingLikeS3 checks the responses that S3 returned for the same requests.
@@ -347,7 +348,7 @@ func TestPutTaggingLikeS3(t *testing.T) {
 			resp := put(target, body)
 			require.Equal(t, want, resp.StatusCode, body+": "+resp.Body)
 			require.NotNil(t, objectAPI.got, body)
-			require.Equal(t, tagString, objectAPI.got.String(), body)
+			require.Equal(t, tagString, *objectAPI.got, body)
 		}
 	}
 
@@ -363,11 +364,11 @@ func TestPutTaggingLikeS3(t *testing.T) {
 // lockConfigObjectLayer records the object lock configuration set on a bucket.
 type lockConfigObjectLayer struct {
 	*fakeObjectLayer
-	got *objectlock.Config
+	got *objectlayer.ObjectLockConfig
 	err error
 }
 
-func (l *lockConfigObjectLayer) SetObjectLockConfig(_ context.Context, _ string, config *objectlock.Config) error {
+func (l *lockConfigObjectLayer) SetObjectLockConfig(_ context.Context, _ string, config *objectlayer.ObjectLockConfig) error {
 	l.got = config
 	return l.err
 }
@@ -430,7 +431,7 @@ func TestPutObjectLockConfigurationLikeS3(t *testing.T) {
 		require.NotNil(t, objectAPI.got, body)
 		require.Equal(t, "Enabled", objectAPI.got.ObjectLockEnabled, body)
 	}
-	require.Equal(t, objectlock.RetCompliance, objectAPI.got.Rule.DefaultRetention.Mode)
+	require.Equal(t, objectlayer.RetentionCompliance, objectAPI.got.Rule.DefaultRetention.Mode)
 	require.Equal(t, int32(1), *objectAPI.got.Rule.DefaultRetention.Years)
 
 	resp := put(config(""), http.Header{})
@@ -476,18 +477,18 @@ func TestBucketConfigurationErrors(t *testing.T) {
 
 type versioningObjectLayer struct {
 	*fakeObjectLayer
-	set func(*versioning.Versioning)
+	set func(*objectlayer.Versioning)
 	err error
 }
 
-func (l *versioningObjectLayer) SetBucketVersioning(_ context.Context, _ string, v *versioning.Versioning) error {
+func (l *versioningObjectLayer) SetBucketVersioning(_ context.Context, _ string, v *objectlayer.Versioning) error {
 	l.set(v)
 	return l.err
 }
 
 func TestPutBucketVersioning(t *testing.T) {
-	var got []*versioning.Versioning
-	objectAPI := &versioningObjectLayer{fakeObjectLayer: &fakeObjectLayer{}, set: func(v *versioning.Versioning) { got = append(got, v) }}
+	var got []*objectlayer.Versioning
+	objectAPI := &versioningObjectLayer{fakeObjectLayer: &fakeObjectLayer{}, set: func(v *objectlayer.Versioning) { got = append(got, v) }}
 	put := func(mfaDelete string) response {
 		body := "<VersioningConfiguration><Status>Enabled</Status>" + mfaDelete + "</VersioningConfiguration>"
 		return serve(t, objectAPI, http.MethodPut, "/bucket?versioning", nil, []byte(body))
@@ -504,17 +505,17 @@ func TestPutBucketVersioning(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
 	}
 	require.Len(t, got, 3)
-	require.Equal(t, versioning.Enabled, got[0].Status)
+	require.Equal(t, objectlayer.VersioningEnabled, got[0].Status)
 
 	// S3 ignores the declared encoding.
 	resp = serve(t, objectAPI, http.MethodPut, "/bucket?versioning", nil, []byte(`<?xml version="1.0" encoding="bogus"?><VersioningConfiguration><Status>Suspended</Status></VersioningConfiguration>`))
 	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
-	require.Equal(t, versioning.Suspended, got[3].Status)
+	require.Equal(t, objectlayer.VersioningSuspended, got[3].Status)
 
 	// Whitespace, tabs and comments between the elements are accepted.
 	resp = serve(t, objectAPI, http.MethodPut, "/bucket?versioning", nil, []byte("<VersioningConfiguration>\n\t <!-- c --><![CDATA[ ]]><Status>Enabled</Status>\r\n</VersioningConfiguration>"))
 	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
-	require.Equal(t, versioning.Enabled, got[4].Status)
+	require.Equal(t, objectlayer.VersioningEnabled, got[4].Status)
 }
 
 func TestBackendEOFIsInternalError(t *testing.T) {
@@ -1272,32 +1273,32 @@ type configObjectLayer struct {
 	*fakeObjectLayer
 }
 
-func (configObjectLayer) GetBucketNotificationConfig(context.Context, string) (*event.Config, error) {
-	return &event.Config{}, nil
+func (configObjectLayer) GetBucketNotificationConfig(context.Context, string) (*objectlayer.EventConfig, error) {
+	return &objectlayer.EventConfig{}, nil
 }
 
-func (configObjectLayer) GetObjectLockConfig(context.Context, string) (*objectlock.Config, error) {
-	return &objectlock.Config{ObjectLockEnabled: "Enabled"}, nil
+func (configObjectLayer) GetObjectLockConfig(context.Context, string) (*objectlayer.ObjectLockConfig, error) {
+	return &objectlayer.ObjectLockConfig{ObjectLockEnabled: "Enabled"}, nil
 }
 
-func (configObjectLayer) GetBucketTagging(context.Context, string) (*tags.Tags, error) {
-	return tags.NewTags(map[string]string{"k": "v"}, false)
+func (configObjectLayer) GetBucketTagging(context.Context, string) (objectlayer.Tags, error) {
+	return objectlayer.Tags{"k": "v"}, nil
 }
 
-func (configObjectLayer) GetBucketVersioning(context.Context, string) (*versioning.Versioning, error) {
-	return &versioning.Versioning{Status: versioning.Enabled}, nil
+func (configObjectLayer) GetBucketVersioning(context.Context, string) (*objectlayer.Versioning, error) {
+	return &objectlayer.Versioning{Status: objectlayer.VersioningEnabled}, nil
 }
 
-func (configObjectLayer) GetObjectLegalHold(context.Context, string, string, string) (*objectlock.ObjectLegalHold, error) {
-	return &objectlock.ObjectLegalHold{Status: objectlock.LegalHoldOn}, nil
+func (configObjectLayer) GetObjectLegalHold(context.Context, string, string, string) (*objectlayer.ObjectLegalHold, error) {
+	return &objectlayer.ObjectLegalHold{Status: objectlayer.LegalHoldOn}, nil
 }
 
 func (configObjectLayer) GetObjectInfo(context.Context, string, string, objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
 	return objectlayer.ObjectInfo{UserDefined: map[string]string{"s3:tags": "k=v"}}, nil
 }
 
-func (configObjectLayer) GetObjectRetention(context.Context, string, string, string) (*objectlock.ObjectRetention, error) {
-	return &objectlock.ObjectRetention{Mode: objectlock.RetGovernance}, nil
+func (configObjectLayer) GetObjectRetention(context.Context, string, string, string) (*objectlayer.ObjectRetention, error) {
+	return &objectlayer.ObjectRetention{Mode: objectlayer.RetentionGovernance}, nil
 }
 
 func TestConfigurationResponseNamespace(t *testing.T) {
@@ -1384,7 +1385,7 @@ func TestObjectLockMessagesLikeS3(t *testing.T) {
 		require.Equal(t, http.StatusConflict, resp.StatusCode, resp.Body)
 		require.Contains(t, resp.Body, "<Code>InvalidBucketState</Code><Message>Versioning must be &#39;Enabled&#39; on the bucket to apply a Object Lock configuration</Message>")
 
-		resp = put(&versioningObjectLayer{fakeObjectLayer: &fakeObjectLayer{}, set: func(*versioning.Versioning) {}, err: layerErr}, "/bucket?versioning",
+		resp = put(&versioningObjectLayer{fakeObjectLayer: &fakeObjectLayer{}, set: func(*objectlayer.Versioning) {}, err: layerErr}, "/bucket?versioning",
 			"<VersioningConfiguration><Status>Suspended</Status></VersioningConfiguration>")
 		require.Equal(t, http.StatusConflict, resp.StatusCode, resp.Body)
 		require.Contains(t, resp.Body, "<Code>InvalidBucketState</Code><Message>An Object Lock configuration is present on this bucket, so the versioning state cannot be changed.</Message>")
@@ -1397,8 +1398,8 @@ type retentionLayer struct {
 	err error
 }
 
-func (l retentionLayer) GetObjectRetention(context.Context, string, string, string) (*objectlock.ObjectRetention, error) {
-	return &objectlock.ObjectRetention{}, l.err
+func (l retentionLayer) GetObjectRetention(context.Context, string, string, string) (*objectlayer.ObjectRetention, error) {
+	return &objectlayer.ObjectRetention{}, l.err
 }
 
 // TestGetObjectRetentionMissingLikeS3 checks the message that S3 returned for an object without

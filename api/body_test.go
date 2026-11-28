@@ -20,10 +20,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/pkg/bucket/object/lock"
-	"storj.io/minio/pkg/bucket/versioning"
-	"storj.io/minio/pkg/event"
-	"storj.io/minio/pkg/tags"
 )
 
 // bodyObjectLayer extends fakeObjectLayer with recorded, successful implementations of the
@@ -38,23 +34,23 @@ func (f bodyObjectLayer) MakeBucketWithLocation(context.Context, string, objectl
 	return f.record("MakeBucketWithLocation")
 }
 
-func (f bodyObjectLayer) SetBucketNotificationConfig(context.Context, string, *event.Config) error {
+func (f bodyObjectLayer) SetBucketNotificationConfig(context.Context, string, *objectlayer.EventConfig) error {
 	return f.record("SetBucketNotificationConfig")
 }
 
-func (f bodyObjectLayer) SetObjectLockConfig(context.Context, string, *lock.Config) error {
+func (f bodyObjectLayer) SetObjectLockConfig(context.Context, string, *objectlayer.ObjectLockConfig) error {
 	return f.record("SetObjectLockConfig")
 }
 
-func (f bodyObjectLayer) SetBucketTagging(context.Context, string, *tags.Tags) error {
+func (f bodyObjectLayer) SetBucketTagging(context.Context, string, objectlayer.Tags) error {
 	return f.record("SetBucketTagging")
 }
 
-func (f bodyObjectLayer) SetBucketVersioning(context.Context, string, *versioning.Versioning) error {
+func (f bodyObjectLayer) SetBucketVersioning(context.Context, string, *objectlayer.Versioning) error {
 	return f.record("SetBucketVersioning")
 }
 
-func (f bodyObjectLayer) SetObjectLegalHold(context.Context, string, string, string, *lock.ObjectLegalHold) error {
+func (f bodyObjectLayer) SetObjectLegalHold(context.Context, string, string, string, *objectlayer.ObjectLegalHold) error {
 	return f.record("SetObjectLegalHold")
 }
 

@@ -24,7 +24,7 @@ func TestObjectRetentionResponseRoundsUp(t *testing.T) {
 	encode := func(date time.Time) string {
 		resp, err := encodeResponse(newObjectRetentionResponse(&objectlayer.ObjectRetention{
 			Mode:            objectlayer.RetentionGovernance,
-			RetainUntilDate: objectlayer.RetentionDate{Time: date},
+			RetainUntilDate: date,
 		}))
 		require.NoError(t, err)
 		return string(resp)

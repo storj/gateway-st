@@ -11,8 +11,12 @@ import (
 
 	"github.com/amwolff/awsig"
 
+	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
 	minio "storj.io/minio/cmd"
+	objectlock "storj.io/minio/pkg/bucket/object/lock"
+	"storj.io/minio/pkg/bucket/versioning"
+	"storj.io/minio/pkg/event"
 	"storj.io/minio/pkg/hash"
 	"storj.io/minio/pkg/tags"
 )
@@ -112,40 +116,178 @@ func (a *adapter) ListObjectVersions(ctx context.Context, bucket, prefix, marker
 	}, ToMinioError(err)
 }
 
-func (a *adapter) SetBucketVersioning(ctx context.Context, bucket string, v *objectlayer.Versioning) error {
-	return ToMinioError(a.layer.SetBucketVersioning(ctx, bucket, v))
+func (a *adapter) SetBucketVersioning(ctx context.Context, bucket string, v *versioning.Versioning) error {
+	var config *objectlayer.Versioning
+	if v != nil {
+		config = &objectlayer.Versioning{XMLNS: v.XMLNS, Status: objectlayer.VersioningState(v.Status)}
+	}
+	return ToMinioError(a.layer.SetBucketVersioning(ctx, bucket, config))
 }
 
-func (a *adapter) GetBucketVersioning(ctx context.Context, bucket string) (*objectlayer.Versioning, error) {
-	v, err := a.layer.GetBucketVersioning(ctx, bucket)
-	return v, ToMinioError(err)
+func (a *adapter) GetBucketVersioning(ctx context.Context, bucket string) (*versioning.Versioning, error) {
+	config, err := a.layer.GetBucketVersioning(ctx, bucket)
+	if config == nil {
+		return nil, ToMinioError(err)
+	}
+	return &versioning.Versioning{XMLNS: config.XMLNS, Status: versioning.State(config.Status)}, ToMinioError(err)
 }
 
 func (a *adapter) GetBucketTagging(ctx context.Context, bucket string) (*tags.Tags, error) {
 	t, err := a.layer.GetBucketTagging(ctx, bucket)
-	return t, ToMinioError(err)
+	if err != nil {
+		return nil, ToMinioError(err)
+	}
+	if len(t) == 0 {
+		return nil, nil
+	}
+	// Like minio's handlers, the tags are validated as they're read.
+	return tags.MapToBucketTags(t)
 }
 
 func (a *adapter) SetBucketTagging(ctx context.Context, bucket string, t *tags.Tags) error {
-	return ToMinioError(a.layer.SetBucketTagging(ctx, bucket, t))
+	var bucketTags objectlayer.Tags
+	if t != nil {
+		bucketTags = t.ToMap()
+	}
+	return ToMinioError(a.layer.SetBucketTagging(ctx, bucket, bucketTags))
 }
 
-func (a *adapter) GetObjectLockConfig(ctx context.Context, bucket string) (*objectlayer.ObjectLockConfig, error) {
+func (a *adapter) GetObjectLockConfig(ctx context.Context, bucket string) (*objectlock.Config, error) {
 	config, err := a.layer.GetObjectLockConfig(ctx, bucket)
-	return config, ToMinioError(err)
+	if config == nil {
+		return nil, ToMinioError(err)
+	}
+	minioConfig := objectlock.Config{XMLNS: config.XMLNS, ObjectLockEnabled: config.ObjectLockEnabled}
+	if rule := config.Rule; rule != nil {
+		minioConfig.Rule = &struct {
+			DefaultRetention objectlock.DefaultRetention `xml:"DefaultRetention"`
+		}{objectlock.DefaultRetention{
+			Mode:  objectlock.RetMode(rule.DefaultRetention.Mode),
+			Days:  rule.DefaultRetention.Days,
+			Years: rule.DefaultRetention.Years,
+		}}
+	}
+	return &minioConfig, ToMinioError(err)
 }
 
-func (a *adapter) SetObjectLockConfig(ctx context.Context, bucket string, config *objectlayer.ObjectLockConfig) error {
-	return ToMinioError(a.layer.SetObjectLockConfig(ctx, bucket, config))
+func (a *adapter) SetObjectLockConfig(ctx context.Context, bucket string, config *objectlock.Config) error {
+	var layerConfig *objectlayer.ObjectLockConfig
+	if config != nil {
+		layerConfig = &objectlayer.ObjectLockConfig{XMLNS: config.XMLNS, ObjectLockEnabled: config.ObjectLockEnabled}
+		if rule := config.Rule; rule != nil {
+			layerConfig.Rule = &objectlayer.ObjectLockRule{DefaultRetention: objectlayer.DefaultRetention{
+				Mode:  objectlayer.RetentionMode(rule.DefaultRetention.Mode),
+				Days:  rule.DefaultRetention.Days,
+				Years: rule.DefaultRetention.Years,
+			}}
+		}
+	}
+	return ToMinioError(a.layer.SetObjectLockConfig(ctx, bucket, layerConfig))
 }
 
-func (a *adapter) GetBucketNotificationConfig(ctx context.Context, bucket string) (*objectlayer.EventConfig, error) {
+func (a *adapter) GetBucketNotificationConfig(ctx context.Context, bucket string) (*event.Config, error) {
 	config, err := a.layer.GetBucketNotificationConfig(ctx, bucket)
-	return config, ToMinioError(err)
+	if err != nil || config == nil {
+		return nil, ToMinioError(err)
+	}
+	minioConfig := event.Config{XMLNS: config.XMLNS}
+	for _, queue := range config.QueueList {
+		var q event.Queue
+		if q.ID, q.Filter, q.Events, err = toMinioTarget(queue.ID, queue.Filter, queue.Events); err != nil {
+			return nil, err
+		}
+		q.ARN = event.ARN{AccountID: queue.ARN.AccountID, ResourceID: queue.ARN.ResourceID}
+		minioConfig.QueueList = append(minioConfig.QueueList, q)
+	}
+	for _, topic := range config.TopicList {
+		var t event.Topic
+		if t.ID, t.Filter, t.Events, err = toMinioTarget(topic.ID, topic.Filter, topic.Events); err != nil {
+			return nil, err
+		}
+		t.ARN = event.ARN{AccountID: topic.ARN.AccountID, ResourceID: topic.ARN.ResourceID}
+		minioConfig.TopicList = append(minioConfig.TopicList, t)
+	}
+	return &minioConfig, nil
 }
 
-func (a *adapter) SetBucketNotificationConfig(ctx context.Context, bucket string, config *objectlayer.EventConfig) error {
-	return ToMinioError(a.layer.SetBucketNotificationConfig(ctx, bucket, config))
+func toMinioTarget(id string, filter objectlayer.EventFilter, events []objectlayer.EventName) (string, event.S3Key, []event.Name, error) {
+	var rules []event.FilterRule
+	for _, rule := range filter.Rules {
+		rules = append(rules, event.FilterRule{Name: rule.Name, Value: rule.Value})
+	}
+	var names []event.Name
+	for _, e := range events {
+		name, err := event.ParseName(string(e))
+		if err != nil {
+			return "", event.S3Key{}, nil, err
+		}
+		names = append(names, name)
+	}
+	return id, event.S3Key{RuleList: event.FilterRuleList{Rules: rules}}, names, nil
+}
+
+func (a *adapter) SetBucketNotificationConfig(ctx context.Context, bucket string, config *event.Config) error {
+	var layerConfig *objectlayer.EventConfig
+	if config != nil {
+		// minio's parser accepts event names that the satellite doesn't. Like the api package, they
+		// are refused before the layer is called, with the error that minio answers as
+		// EventNotification.
+		for _, queue := range config.QueueList {
+			if err := checkEventNames(queue.Events); err != nil {
+				return err
+			}
+		}
+		for _, topic := range config.TopicList {
+			if err := checkEventNames(topic.Events); err != nil {
+				return err
+			}
+		}
+		// minio's parser refuses Lambda functions, so only queues and topics are converted.
+		layerConfig = &objectlayer.EventConfig{XMLNS: config.XMLNS}
+		for _, queue := range config.QueueList {
+			layerConfig.QueueList = append(layerConfig.QueueList, objectlayer.EventQueue{
+				ID:     queue.ID,
+				Filter: fromMinioFilter(queue.Filter),
+				Events: fromMinioEventNames(queue.Events),
+				ARN:    objectlayer.EventARN{AccountID: queue.ARN.AccountID, ResourceID: queue.ARN.ResourceID},
+			})
+		}
+		for _, topic := range config.TopicList {
+			layerConfig.TopicList = append(layerConfig.TopicList, objectlayer.EventTopic{
+				ID:     topic.ID,
+				Filter: fromMinioFilter(topic.Filter),
+				Events: fromMinioEventNames(topic.Events),
+				ARN:    objectlayer.EventARN{AccountID: topic.ARN.AccountID, ResourceID: topic.ARN.ResourceID},
+			})
+		}
+	}
+	return ToMinioError(a.layer.SetBucketNotificationConfig(ctx, bucket, layerConfig))
+}
+
+// checkEventNames returns minio's error for the first name that isn't an objectlayer.EventName.
+func checkEventNames(names []event.Name) error {
+	for _, name := range names {
+		if !objectlayer.EventName(name.String()).Valid() {
+			return &event.ErrInvalidEventName{Name: name.String()}
+		}
+	}
+	return nil
+}
+
+func fromMinioFilter(filter event.S3Key) objectlayer.EventFilter {
+	var rules []objectlayer.EventFilterRule
+	for _, rule := range filter.RuleList.Rules {
+		rules = append(rules, objectlayer.EventFilterRule{Name: rule.Name, Value: rule.Value})
+	}
+	return objectlayer.EventFilter{Rules: rules}
+}
+
+func fromMinioEventNames(names []event.Name) []objectlayer.EventName {
+	var result []objectlayer.EventName
+	for _, name := range names {
+		result = append(result, objectlayer.EventName(name.String()))
+	}
+	return result
 }
 
 func (a *adapter) GetObjectNInfo(ctx context.Context, bucket, object string, rs *minio.HTTPRangeSpec, h http.Header, lockType minio.LockType, opts minio.ObjectOptions) (*minio.GetObjectReader, error) {
@@ -218,18 +360,31 @@ func (a *adapter) SetObjectRetention(ctx context.Context, bucket, object, versio
 	return ToMinioError(a.layer.SetObjectRetention(ctx, bucket, object, versionID, fromMinioObjectOptions(opts)))
 }
 
-func (a *adapter) GetObjectRetention(ctx context.Context, bucket, object, versionID string) (*objectlayer.ObjectRetention, error) {
+func (a *adapter) GetObjectRetention(ctx context.Context, bucket, object, versionID string) (*objectlock.ObjectRetention, error) {
 	retention, err := a.layer.GetObjectRetention(ctx, bucket, object, versionID)
-	return retention, ToMinioError(err)
+	if retention == nil {
+		return nil, ToMinioError(err)
+	}
+	return &objectlock.ObjectRetention{
+		Mode:            objectlock.RetMode(retention.Mode),
+		RetainUntilDate: objectlock.RetentionDate{Time: retention.RetainUntilDate},
+	}, ToMinioError(err)
 }
 
-func (a *adapter) SetObjectLegalHold(ctx context.Context, bucket, object, versionID string, legalHold *objectlayer.ObjectLegalHold) error {
-	return ToMinioError(a.layer.SetObjectLegalHold(ctx, bucket, object, versionID, legalHold))
+func (a *adapter) SetObjectLegalHold(ctx context.Context, bucket, object, versionID string, legalHold *objectlock.ObjectLegalHold) error {
+	var hold *objectlayer.ObjectLegalHold
+	if legalHold != nil {
+		hold = &objectlayer.ObjectLegalHold{XMLNS: legalHold.XMLNS, Status: objectlayer.LegalHoldStatus(legalHold.Status)}
+	}
+	return ToMinioError(a.layer.SetObjectLegalHold(ctx, bucket, object, versionID, hold))
 }
 
-func (a *adapter) GetObjectLegalHold(ctx context.Context, bucket, object, versionID string) (*objectlayer.ObjectLegalHold, error) {
+func (a *adapter) GetObjectLegalHold(ctx context.Context, bucket, object, versionID string) (*objectlock.ObjectLegalHold, error) {
 	hold, err := a.layer.GetObjectLegalHold(ctx, bucket, object, versionID)
-	return hold, ToMinioError(err)
+	if hold == nil {
+		return nil, ToMinioError(err)
+	}
+	return &objectlock.ObjectLegalHold{XMLNS: hold.XMLNS, Status: objectlock.LegalHoldStatus(hold.Status)}, ToMinioError(err)
 }
 
 func (a *adapter) PutObjectTags(ctx context.Context, bucket, object, t string, opts minio.ObjectOptions) (minio.ObjectInfo, error) {
@@ -396,6 +551,16 @@ func fromMinioObjectOptions(opts minio.ObjectOptions) objectlayer.ObjectOptions 
 		checkPrecondFn = func(info objectlayer.ObjectInfo) bool { return fn(toMinioObjectInfo(info)) }
 	}
 
+	var retention *objectlayer.ObjectRetention
+	if r := opts.Retention; r != nil {
+		retention = &objectlayer.ObjectRetention{Mode: objectlayer.RetentionMode(r.Mode), RetainUntilDate: r.RetainUntilDate.Time}
+	}
+	var legalHold *objectlayer.LegalHoldStatus
+	if opts.LegalHold != nil {
+		status := objectlayer.LegalHoldStatus(*opts.LegalHold)
+		legalHold = &status
+	}
+
 	return objectlayer.ObjectOptions{
 		VersionID: opts.VersionID,
 		PostPolicy: objectlayer.PostPolicyForm{
@@ -405,9 +570,9 @@ func fromMinioObjectOptions(opts minio.ObjectOptions) objectlayer.ObjectOptions 
 				ContentLengthRange: objectlayer.ContentLengthRange(opts.PostPolicy.Conditions.ContentLengthRange),
 			},
 		},
-		Retention:                 opts.Retention,
+		Retention:                 retention,
 		BypassGovernanceRetention: opts.BypassGovernanceRetention,
-		LegalHold:                 opts.LegalHold,
+		LegalHold:                 legalHold,
 		IfNoneMatch:               opts.IfNoneMatch,
 		UserDefined:               opts.UserDefined,
 		CheckPrecondFn:            checkPrecondFn,
@@ -506,6 +671,13 @@ func ToMinioError(err error) error {
 		return minio.OperationTimedOut{}
 	case objectlayer.PreConditionFailed:
 		return minio.PreConditionFailed{}
+	case apierr.Code:
+		switch e {
+		case apierr.CodeMalformedXML:
+			return objectlock.ErrMalformedXML
+		case apierr.CodeUnknownWORMModeDirective:
+			return objectlock.ErrUnknownWORMModeDirective
+		}
 	}
 	return err
 }
