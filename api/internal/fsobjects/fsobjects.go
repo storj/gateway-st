@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"storj.io/gateway/api/apierr"
+	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
 )
 
@@ -42,13 +43,7 @@ const (
 
 	tagsKey = "s3:tags"
 
-	amzObjectLockMode            = "X-Amz-Object-Lock-Mode"
-	amzObjectLockRetainUntilDate = "X-Amz-Object-Lock-Retain-Until-Date"
-	amzObjectLockLegalHold       = "X-Amz-Object-Lock-Legal-Hold"
-	amzObjectTagging             = "X-Amz-Tagging"
-	amzTagDirective              = "X-Amz-Tagging-Directive"
-	amzStorageClass              = "X-Amz-Storage-Class"
-	storageClassNormal           = "STANDARD"
+	storageClassNormal = "STANDARD"
 )
 
 // The object lock errors of miniogw.
@@ -479,15 +474,15 @@ func objectInfo(bucket, key string, version versionMeta, latest bool) objectlaye
 		}
 	}
 	if r := version.Retention; r != nil {
-		metadata[strings.ToLower(amzObjectLockMode)] = string(r.Mode)
-		metadata[strings.ToLower(amzObjectLockRetainUntilDate)] = r.RetainUntil.Format(time.RFC3339Nano)
+		metadata[strings.ToLower(xhttp.AmzObjectLockMode)] = string(r.Mode)
+		metadata[strings.ToLower(xhttp.AmzObjectLockRetainUntilDate)] = r.RetainUntil.Format(time.RFC3339Nano)
 	}
 	if version.LegalHold != nil {
 		status := objectlayer.LegalHoldOff
 		if *version.LegalHold {
 			status = objectlayer.LegalHoldOn
 		}
-		metadata[strings.ToLower(amzObjectLockLegalHold)] = string(status)
+		metadata[strings.ToLower(xhttp.AmzObjectLockLegalHold)] = string(status)
 	}
 	return objectlayer.ObjectInfo{
 		Bucket:       bucket,
@@ -509,7 +504,7 @@ func checkPutOptions(bucket, key string, opts objectlayer.ObjectOptions) error {
 	if len(key) > objectlayer.MaxObjectKeyLength {
 		return objectlayer.ObjectNameTooLong{Bucket: bucket, Object: key}
 	}
-	if storageClass, ok := opts.UserDefined[amzStorageClass]; ok && storageClass != storageClassNormal {
+	if storageClass, ok := opts.UserDefined[xhttp.AmzStorageClass]; ok && storageClass != storageClassNormal {
 		return objectlayer.NotImplemented{Message: "storage class"}
 	}
 	return checkIfNoneMatch(opts.IfNoneMatch)
@@ -529,9 +524,9 @@ func moveTagging(metadata map[string]string) map[string]string {
 	if metadata == nil {
 		metadata = make(map[string]string)
 	}
-	if tags, ok := metadata[amzObjectTagging]; ok {
+	if tags, ok := metadata[xhttp.AmzObjectTagging]; ok {
 		metadata[tagsKey] = tags
-		delete(metadata, amzObjectTagging)
+		delete(metadata, xhttp.AmzObjectTagging)
 	}
 	return metadata
 }
@@ -994,13 +989,13 @@ func (l *Layer) PutObject(ctx context.Context, bucket, object string, data *obje
 // requested metadata, and the source's tags are kept unless they're replaced.
 func copyMetadata(metadata, source map[string]string) map[string]string {
 	metadata = maps.Clone(metadata)
-	if metadata[amzTagDirective] == "REPLACE" {
-		metadata[tagsKey] = metadata[amzObjectTagging]
+	if metadata[xhttp.AmzTagDirective] == "REPLACE" {
+		metadata[tagsKey] = metadata[xhttp.AmzObjectTagging]
 	} else if tags, ok := source[tagsKey]; ok {
 		metadata[tagsKey] = tags
 	}
-	delete(metadata, amzObjectTagging)
-	delete(metadata, amzTagDirective)
+	delete(metadata, xhttp.AmzObjectTagging)
+	delete(metadata, xhttp.AmzTagDirective)
 	return metadata
 }
 
@@ -1012,7 +1007,7 @@ func (l *Layer) CopyObject(ctx context.Context, srcBucket, srcObject, dstBucket,
 	if len(dstObject) > objectlayer.MaxObjectKeyLength {
 		return objectlayer.ObjectInfo{}, objectlayer.ObjectNameTooLong{Bucket: dstBucket, Object: dstObject}
 	}
-	if storageClass, ok := srcInfo.UserDefined[amzStorageClass]; ok && storageClass != storageClassNormal {
+	if storageClass, ok := srcInfo.UserDefined[xhttp.AmzStorageClass]; ok && storageClass != storageClassNormal {
 		return objectlayer.ObjectInfo{}, objectlayer.NotImplemented{Message: "storage class"}
 	}
 	switch {

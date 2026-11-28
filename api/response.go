@@ -41,10 +41,10 @@ import (
 	miniogo "github.com/minio/minio-go/v7"
 
 	"storj.io/gateway/api/apierr"
+	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/minio/cmd"
 	"storj.io/minio/cmd/crypto"
-	xhttp "storj.io/minio/cmd/http"
 	"storj.io/minio/cmd/logger"
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
 	"storj.io/minio/pkg/bucket/versioning"
@@ -925,10 +925,6 @@ func formatRetainUntilHeader(stored string) string {
 	return formatted + "Z"
 }
 
-// objectLockMetadataPrefix is the prefix of the object lock metadata keys that the object layer
-// returns in lower case.
-const objectLockMetadataPrefix = "x-amz-object-lock-"
-
 // setObjectHeaders sets the response headers describing an object, or the portion of it
 // selected by rangeSpec or partNumber, for GetObject and HeadObject responses. Content-Range is
 // set only for partial content, and partial reports whether it was set.
@@ -988,7 +984,7 @@ func setObjectHeaders(w http.ResponseWriter, objInfo objectlayer.ObjectInfo, ran
 			h.Set(k, formatRetainUntilHeader(v))
 			continue
 		}
-		if strings.HasPrefix(lowerK, objectLockMetadataPrefix) || slices.ContainsFunc(objectMetadataHeaders, func(header string) bool {
+		if strings.HasPrefix(lowerK, strings.ToLower(xhttp.AmzObjectLockPrefix)) || slices.ContainsFunc(objectMetadataHeaders, func(header string) bool {
 			return strings.EqualFold(k, header)
 		}) {
 			h.Set(k, v)

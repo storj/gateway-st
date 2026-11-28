@@ -37,10 +37,10 @@ import (
 
 	"storj.io/common/memory"
 	"storj.io/gateway/api/apierr"
+	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/minio/cmd"
 	"storj.io/minio/cmd/config/storageclass"
-	xhttp "storj.io/minio/cmd/http"
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
 	"storj.io/minio/pkg/bucket/versioning"
 	"storj.io/minio/pkg/event"
@@ -65,8 +65,7 @@ const (
 	// maxDeleteList is the maximum number of objects that can be deleted in a DeleteObjects request.
 	maxDeleteList = 1000
 
-	xAmzChecksumPrefix = "X-Amz-Checksum-"
-	nullVersionID      = "null"
+	nullVersionID = "null"
 
 	// bucketRegion is the region of a bucket whose placement has no location, which
 	// GetBucketLocation reports as empty like S3 does for us-east-1. ListBuckets' bucket-region
@@ -88,7 +87,7 @@ func (api *API) CreateBucketHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	objectLockEnabled := false
-	if vs, found := r.Header[http.CanonicalHeaderKey("x-amz-bucket-object-lock-enabled")]; found {
+	if vs, found := r.Header[xhttp.AmzBucketObjectLockEnabled]; found {
 		switch strings.ToLower(vs[0]) {
 		case "true":
 			objectLockEnabled = true
@@ -829,7 +828,7 @@ func (api *API) PostObjectHandler(w http.ResponseWriter, r *http.Request) {
 	// allows them, and not against a Content-MD5 header, which would be of the whole form.
 	checksumHeader := http.Header{}
 	for formKey, elems := range postForm {
-		if strings.HasPrefix(formKey, xAmzChecksumPrefix) {
+		if strings.HasPrefix(formKey, xhttp.AmzChecksumPrefix) {
 			for _, elem := range elems {
 				checksumHeader.Add(formKey, elem.Value)
 			}
@@ -862,12 +861,12 @@ func (api *API) PostObjectHandler(w http.ResponseWriter, r *http.Request) {
 		api.writeErrorResponse(w, r, err)
 		return
 	}
-	if err := validateStorageClass(metadata[amzStorageClass]); err != nil {
+	if err := validateStorageClass(metadata[xhttp.AmzStorageClass]); err != nil {
 		api.writeErrorResponse(w, r, err)
 		return
 	}
-	if metadata[amzStorageClass] == storageclass.ONEZONE {
-		delete(metadata, amzStorageClass)
+	if metadata[xhttp.AmzStorageClass] == storageclass.ONEZONE {
+		delete(metadata, xhttp.AmzStorageClass)
 	}
 
 	if postForm.Has("tagging") {

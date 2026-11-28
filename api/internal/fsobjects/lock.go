@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"storj.io/gateway/api/apierr"
+	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
 )
 
@@ -66,7 +67,7 @@ func isProtected(version versionMeta, bypassGovernance bool) bool {
 // withoutObjectLock returns metadata without the object lock settings that objectInfo adds.
 func withoutObjectLock(metadata map[string]string) map[string]string {
 	metadata = maps.Clone(metadata)
-	for _, key := range []string{amzObjectLockMode, amzObjectLockRetainUntilDate, amzObjectLockLegalHold} {
+	for _, key := range []string{xhttp.AmzObjectLockMode, xhttp.AmzObjectLockRetainUntilDate, xhttp.AmzObjectLockLegalHold} {
 		delete(metadata, strings.ToLower(key))
 	}
 	return metadata

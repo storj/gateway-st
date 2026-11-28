@@ -44,9 +44,9 @@ import (
 	"github.com/amwolff/awsig"
 
 	"storj.io/gateway/api/apierr"
+	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/minio/cmd/crypto"
-	xhttp "storj.io/minio/cmd/http"
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
 	"storj.io/minio/pkg/tags"
 )
@@ -501,7 +501,7 @@ func checkUploadPartHeaders(h http.Header, isCopy bool) error {
 	if len(h.Values(xhttp.AmzServerSideEncryption)) > 0 {
 		return encryptionError(apierr.CodeServerSideEncryptionNotValidForPart, h)
 	}
-	if len(h.Values("X-Amz-Website-Redirect-Location")) > 0 {
+	if len(h.Values(xhttp.AmzWebsiteRedirectLocation)) > 0 {
 		return apierr.CodeWebsiteRedirectNotValidForPart
 	}
 	notValid := []string{xhttp.AmzStorageClass, xhttp.AmzObjectTagging, xhttp.AmzACL}
@@ -514,7 +514,7 @@ func checkUploadPartHeaders(h http.Header, isCopy bool) error {
 		}
 	}
 	for name := range h {
-		if strings.HasPrefix(http.CanonicalHeaderKey(name), "X-Amz-Meta-") {
+		if strings.HasPrefix(http.CanonicalHeaderKey(name), xhttp.AmzMetaPrefix) {
 			return apierr.CodeMetadataNotValidForPart
 		}
 	}
@@ -557,22 +557,22 @@ func getContentMD5ChecksumRequest(h http.Header) (checksumReq awsig.ChecksumRequ
 
 // checksumHeaders maps the X-Amz-Checksum-<algorithm> headers to the algorithms they carry.
 var checksumHeaders = map[string]awsig.ChecksumAlgorithm{
-	"X-Amz-Checksum-Crc32":     awsig.AlgorithmCRC32,
-	"X-Amz-Checksum-Crc32c":    awsig.AlgorithmCRC32C,
-	"X-Amz-Checksum-Crc64nvme": awsig.AlgorithmCRC64NVME,
-	"X-Amz-Checksum-Sha1":      awsig.AlgorithmSHA1,
-	"X-Amz-Checksum-Sha256":    awsig.AlgorithmSHA256,
+	xhttp.AmzChecksumCRC32:     awsig.AlgorithmCRC32,
+	xhttp.AmzChecksumCRC32C:    awsig.AlgorithmCRC32C,
+	xhttp.AmzChecksumCRC64NVME: awsig.AlgorithmCRC64NVME,
+	xhttp.AmzChecksumSHA1:      awsig.AlgorithmSHA1,
+	xhttp.AmzChecksumSHA256:    awsig.AlgorithmSHA256,
 }
 
 // unimplementedChecksumHeaders are X-Amz-Checksum-<algorithm> headers of algorithms that awsig
 // can't verify. They're rejected with NotImplemented rather than InvalidChecksumAlgorithm, which
 // S3 may answer instead, so that a client sending one sees why its request fails.
 var unimplementedChecksumHeaders = []string{
-	"X-Amz-Checksum-Sha512",
-	"X-Amz-Checksum-Md5",
-	"X-Amz-Checksum-Xxhash64",
-	"X-Amz-Checksum-Xxhash3",
-	"X-Amz-Checksum-Xxhash128",
+	xhttp.AmzChecksumSHA512,
+	xhttp.AmzChecksumMD5,
+	xhttp.AmzChecksumXXHash64,
+	xhttp.AmzChecksumXXHash3,
+	xhttp.AmzChecksumXXHash128,
 }
 
 // checksumHeaderAlgorithm returns the algorithm of an X-Amz-Checksum-<algorithm> header.
@@ -608,10 +608,10 @@ func checksumSize(algorithm awsig.ChecksumAlgorithm) int {
 func checksumValueHeaders(h http.Header) (headers []string, algorithms []awsig.ChecksumAlgorithm, err error) {
 	for _, header := range slices.Sorted(maps.Keys(h)) {
 		switch canonical := http.CanonicalHeaderKey(header); {
-		case !strings.HasPrefix(canonical, xAmzChecksumPrefix),
-			canonical == "X-Amz-Checksum-Type",
-			canonical == "X-Amz-Checksum-Algorithm",
-			canonical == "X-Amz-Checksum-Mode":
+		case !strings.HasPrefix(canonical, xhttp.AmzChecksumPrefix),
+			canonical == xhttp.AmzChecksumType,
+			canonical == xhttp.AmzChecksumAlgorithm,
+			canonical == xhttp.AmzChecksumMode:
 			continue
 		}
 		algorithm, err := checksumHeaderAlgorithm(header)
@@ -633,14 +633,14 @@ func multipartChecksumHeaders(h http.Header) (objectlayer.ChecksumAlgorithm, obj
 			apierr.Response{Code: "InvalidRequest", Description: description, HTTPStatusCode: http.StatusBadRequest}
 	}
 
-	name, typeName := h.Get("X-Amz-Checksum-Algorithm"), h.Get("X-Amz-Checksum-Type")
+	name, typeName := h.Get(xhttp.AmzChecksumAlgorithm), h.Get(xhttp.AmzChecksumType)
 	if name == "" {
 		if typeName != "" {
 			return invalid("The x-amz-checksum-type header can only be used with the x-amz-checksum-algorithm header.")
 		}
 		return objectlayer.ChecksumAlgorithmNone, objectlayer.ChecksumTypeNone, nil
 	}
-	algorithm, err := checksumHeaderAlgorithm(xAmzChecksumPrefix + name)
+	algorithm, err := checksumHeaderAlgorithm(xhttp.AmzChecksumPrefix + name)
 	switch {
 	case errors.Is(err, apierr.CodeChecksumsUnsupported):
 		return objectlayer.ChecksumAlgorithmNone, objectlayer.ChecksumTypeNone, err
@@ -673,7 +673,7 @@ func multipartChecksumHeaders(h http.Header) (objectlayer.ChecksumAlgorithm, obj
 // X-Amz-Checksum-Type and X-Amz-Checksum-<algorithm> headers of a CompleteMultipartUpload request
 // name. Like S3, the type is in any case.
 func completeChecksumHeaders(h http.Header) (checksumType objectlayer.ChecksumType, algorithm objectlayer.ChecksumAlgorithm, value string, err error) {
-	if typeName, ok := h["X-Amz-Checksum-Type"]; ok {
+	if typeName, ok := h[xhttp.AmzChecksumType]; ok {
 		switch {
 		case len(typeName) == 1 && strings.EqualFold(typeName[0], "COMPOSITE"):
 			checksumType = objectlayer.ChecksumTypeComposite
@@ -754,15 +754,15 @@ func getChecksumRequests(h http.Header) ([]awsig.ChecksumRequest, error) {
 
 	// A trailing checksum needs a streaming payload with trailers, and such a payload must
 	// declare its trailer.
-	trailer := strings.TrimSpace(h.Get("X-Amz-Trailer"))
-	switch hasTrailer := strings.HasSuffix(h.Get("X-Amz-Content-Sha256"), "-TRAILER"); {
+	trailer := strings.TrimSpace(h.Get(xhttp.AmzTrailer))
+	switch hasTrailer := strings.HasSuffix(h.Get(xhttp.AmzContentSha256), "-TRAILER"); {
 	case hasTrailer && trailer == "":
 		return nil, apierr.CodeMalformedTrailer
 	case !hasTrailer && trailer != "":
 		return nil, apierr.CodeInvalidRequest
 	}
 	if trailer != "" {
-		if !strings.HasPrefix(http.CanonicalHeaderKey(trailer), xAmzChecksumPrefix) {
+		if !strings.HasPrefix(http.CanonicalHeaderKey(trailer), xhttp.AmzChecksumPrefix) {
 			return nil, apierr.CodeInvalidRequest
 		}
 		algorithm, err := checksumHeaderAlgorithm(trailer)
@@ -782,8 +782,8 @@ func getChecksumRequests(h http.Header) ([]awsig.ChecksumRequest, error) {
 		return nil, apierr.CodeMultipleChecksums
 	}
 
-	if sdkAlgorithm := h.Get("X-Amz-Sdk-Checksum-Algorithm"); sdkAlgorithm != "" {
-		algorithm, err := checksumHeaderAlgorithm(xAmzChecksumPrefix + sdkAlgorithm)
+	if sdkAlgorithm := h.Get(xhttp.AmzSdkChecksumAlgorithm); sdkAlgorithm != "" {
+		algorithm, err := checksumHeaderAlgorithm(xhttp.AmzChecksumPrefix + sdkAlgorithm)
 		switch {
 		case errors.Is(err, apierr.CodeChecksumsUnsupported):
 			return nil, err
@@ -802,7 +802,7 @@ func getChecksumRequests(h http.Header) ([]awsig.ChecksumRequest, error) {
 // requestedChecksum returns the X-Amz-Checksum-<algorithm> header or trailer of a request whose
 // body is verified with getChecksumRequests, which allows at most one, and its algorithm.
 func requestedChecksum(h http.Header) (header string, algorithm awsig.ChecksumAlgorithm, ok bool) {
-	trailer := http.CanonicalHeaderKey(strings.TrimSpace(h.Get("X-Amz-Trailer")))
+	trailer := http.CanonicalHeaderKey(strings.TrimSpace(h.Get(xhttp.AmzTrailer)))
 	for header, algorithm := range checksumHeaders {
 		if _, requested := h[header]; requested || header == trailer {
 			return header, algorithm, true
@@ -836,7 +836,7 @@ func setChecksumHeaders(w http.ResponseWriter, h http.Header, body awsig.Reader)
 // one, like S3.
 func setPutChecksumHeaders(w http.ResponseWriter, h http.Header, body awsig.Reader, objInfo objectlayer.ObjectInfo) {
 	if setChecksumHeaders(w, h, body) {
-		w.Header().Set("X-Amz-Checksum-Type", "FULL_OBJECT")
+		w.Header().Set(xhttp.AmzChecksumType, "FULL_OBJECT")
 		return
 	}
 	setObjectChecksumHeaders(w, objInfo, nil)
@@ -873,11 +873,11 @@ func requestedObjectChecksumAlgorithm(h http.Header) (objectlayer.ChecksumAlgori
 // have with X-Amz-Checksum-Algorithm, or ChecksumAlgorithmNone for the source's. Like S3, the name
 // is trimmed and in any case.
 func copyChecksumAlgorithm(h http.Header) (objectlayer.ChecksumAlgorithm, error) {
-	name := strings.TrimSpace(h.Get("X-Amz-Checksum-Algorithm"))
+	name := strings.TrimSpace(h.Get(xhttp.AmzChecksumAlgorithm))
 	if name == "" {
 		return objectlayer.ChecksumAlgorithmNone, nil
 	}
-	algorithm, err := checksumHeaderAlgorithm(xAmzChecksumPrefix + name)
+	algorithm, err := checksumHeaderAlgorithm(xhttp.AmzChecksumPrefix + name)
 	switch {
 	case errors.Is(err, apierr.CodeChecksumsUnsupported):
 		return objectlayer.ChecksumAlgorithmNone, err
@@ -900,7 +900,7 @@ func copyChecksumAlgorithm(h http.Header) (objectlayer.ChecksumAlgorithm, error)
 // checksumMode returns whether a GetObject or HeadObject request asks for the object's checksum.
 // Like S3, ENABLED is the only value, in any case and with surrounding spaces.
 func checksumMode(h http.Header) (enabled bool, err error) {
-	values, ok := h["X-Amz-Checksum-Mode"]
+	values, ok := h[xhttp.AmzChecksumMode]
 	if !ok {
 		return false, nil
 	}
@@ -928,8 +928,8 @@ func setObjectChecksumHeaders(w http.ResponseWriter, objInfo objectlayer.ObjectI
 			value = objInfo.Checksum.Value
 		}
 		if value != "" {
-			w.Header().Set(xAmzChecksumPrefix+objInfo.Checksum.Algorithm.String(), value)
-			w.Header().Set("X-Amz-Checksum-Type", checksumType(objInfo.Checksum))
+			w.Header().Set(xhttp.AmzChecksumPrefix+objInfo.Checksum.Algorithm.String(), value)
+			w.Header().Set(xhttp.AmzChecksumType, checksumType(objInfo.Checksum))
 		}
 		return
 	}
@@ -939,8 +939,8 @@ func setObjectChecksumHeaders(w http.ResponseWriter, objInfo objectlayer.ObjectI
 			return
 		}
 	}
-	w.Header().Set(xAmzChecksumPrefix+objInfo.Checksum.Algorithm.String(), objInfo.Checksum.Value)
-	w.Header().Set("X-Amz-Checksum-Type", checksumType(objInfo.Checksum))
+	w.Header().Set(xhttp.AmzChecksumPrefix+objInfo.Checksum.Algorithm.String(), objInfo.Checksum.Value)
+	w.Header().Set(xhttp.AmzChecksumType, checksumType(objInfo.Checksum))
 }
 
 // checksumType returns the S3 type of a checksum.

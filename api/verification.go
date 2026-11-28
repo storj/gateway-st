@@ -14,7 +14,7 @@ import (
 	"github.com/amwolff/awsig"
 
 	"storj.io/gateway/api/apierr"
-	xhttp "storj.io/minio/cmd/http"
+	"storj.io/gateway/api/internal/xhttp"
 )
 
 func isStreamingSigV4(r *http.Request) bool {
@@ -84,7 +84,7 @@ func requestBody(r *http.Request, vr awsig.VerifiedRequest[AuthData], reqs ...aw
 	if err != nil {
 		return nil, err
 	}
-	return requestBodyReader{Reader: reader, trailer: strings.ToLower(strings.TrimSpace(r.Header.Get("X-Amz-Trailer")))}, nil
+	return requestBodyReader{Reader: reader, trailer: strings.ToLower(strings.TrimSpace(r.Header.Get(xhttp.AmzTrailer)))}, nil
 }
 
 type requestBodyReader struct {

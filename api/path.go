@@ -30,7 +30,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"storj.io/gateway/api/apierr"
-	"storj.io/minio/cmd"
+	"storj.io/gateway/api/internal/xhttp"
 )
 
 // getResource returns "/bucketName/objectName" for path-style or virtual-hosted-style requests.
@@ -39,15 +39,15 @@ func getResource(r *http.Request) string {
 	if vHostBucket == "" {
 		return r.URL.Path
 	}
-	return cmd.SlashSeparator + pathJoin(vHostBucket, r.URL.Path)
+	return "/" + pathJoin(vHostBucket, r.URL.Path)
 }
 
 // pathJoin functions identically to path.Join but retains the trailing slash of the last element.
 func pathJoin(elems ...string) string {
 	trailingSlash := ""
 	if len(elems) > 0 {
-		if strings.HasSuffix(elems[len(elems)-1], cmd.SlashSeparator) {
-			trailingSlash = cmd.SlashSeparator
+		if strings.HasSuffix(elems[len(elems)-1], "/") {
+			trailingSlash = "/"
 		}
 	}
 	return path.Join(elems...) + trailingSlash
@@ -141,8 +141,8 @@ func s3URLEncode(s string) string {
 }
 
 func splitCopySourcePath(path string) (bucketName, objectKey string) {
-	path = strings.TrimPrefix(path, cmd.SlashSeparator)
-	before, after, ok := strings.Cut(path, cmd.SlashSeparator)
+	path = strings.TrimPrefix(path, "/")
+	before, after, ok := strings.Cut(path, "/")
 	if !ok {
 		return path, ""
 	}
@@ -151,7 +151,7 @@ func splitCopySourcePath(path string) (bucketName, objectKey string) {
 
 // GetObjectURL gets the fully qualified URL of an object.
 func GetObjectURL(r *http.Request, object string) string {
-	scheme := strings.ToLower(r.Header.Get("X-Forwarded-Proto"))
+	scheme := strings.ToLower(r.Header.Get(xhttp.XForwardedProto))
 	if scheme == "" {
 		if r.TLS != nil {
 			scheme = "https"
@@ -162,9 +162,9 @@ func GetObjectURL(r *http.Request, object string) string {
 
 	var urlPath string
 	if len(getVirtualHostedBucket(r)) != 0 {
-		urlPath = cmd.SlashSeparator + object
+		urlPath = "/" + object
 	} else {
-		urlPath = cmd.SlashSeparator + mux.Vars(r)["bucket"] + cmd.SlashSeparator + object
+		urlPath = "/" + mux.Vars(r)["bucket"] + "/" + object
 	}
 
 	return (&url.URL{

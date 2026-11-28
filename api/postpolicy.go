@@ -16,6 +16,7 @@ import (
 	"github.com/amwolff/awsig"
 
 	"storj.io/gateway/api/apierr"
+	"storj.io/gateway/api/internal/xhttp"
 )
 
 var (
@@ -29,14 +30,14 @@ var (
 	// x-amz-checksum-* fields need a condition, unlike what ceph's
 	// test_post_object_upload_checksum expects.
 	allowedExtraFormKeys = map[string]struct{}{
-		"file":           {},
-		"policy":         {},
-		"awsaccesskeyid": {},
+		"file":                                {},
+		"policy":                              {},
+		strings.ToLower(xhttp.AmzAccessKeyID): {},
 		// While a POST form must include the signature field, a POST policy is allowed to omit it.
 		// This is because it is cryptographically impossible to construct a meaningful policy condition
 		// that references the signature, which is a hash of the policy itself.
-		"signature":       {},
-		"x-amz-signature": {},
+		strings.ToLower(xhttp.AmzSignatureV2): {},
+		strings.ToLower(xhttp.AmzSignature):   {},
 	}
 )
 

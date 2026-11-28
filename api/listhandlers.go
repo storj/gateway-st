@@ -32,8 +32,8 @@ import (
 	"github.com/gorilla/mux"
 
 	"storj.io/gateway/api/apierr"
+	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
-	xhttp "storj.io/minio/cmd/http"
 )
 
 const (

@@ -39,9 +39,9 @@ import (
 	"github.com/gorilla/mux"
 
 	"storj.io/gateway/api/apierr"
+	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/minio/cmd"
-	xhttp "storj.io/minio/cmd/http"
 	"storj.io/minio/cmd/logger"
 )
 
@@ -196,7 +196,7 @@ func isAnonymous(r *http.Request) bool {
 	if _, ok := r.Header[xhttp.Authorization]; ok {
 		return false
 	}
-	return !slices.ContainsFunc([]string{"X-Amz-Algorithm", "X-Amz-Credential", "X-Amz-Signature", "AWSAccessKeyId", "Signature"}, r.URL.Query().Has)
+	return !slices.ContainsFunc([]string{xhttp.AmzAlgorithm, xhttp.AmzCredential, xhttp.AmzSignature, xhttp.AmzAccessKeyID, xhttp.AmzSignatureV2}, r.URL.Query().Has)
 }
 
 // ErrorCodeTag is the key of the tag of the request's ReqInfo that holds the code of its error
@@ -252,7 +252,7 @@ func (api *API) RegisterHandlers(router *mux.Router) {
 	//
 	// Headers that a SigV2 presigned URL carries in its query are restored before routing too,
 	// because some routes match on headers and awsig only signs headers.
-	apiRouter := router.MatcherFunc(escapeQuerySemicolons).MatcherFunc(restoreQueryHeaders).PathPrefix(cmd.SlashSeparator).Subrouter()
+	apiRouter := router.MatcherFunc(escapeQuerySemicolons).MatcherFunc(restoreQueryHeaders).PathPrefix("/").Subrouter()
 	// UseEncodedPath configures the router to match routes using the raw (percent-encoded) form of
 	// the request path instead of the unescaped one. This is required because object keys which
 	// are present in the URL may contain characters that, when decoded, break request routing.
@@ -404,10 +404,10 @@ func (api *API) RegisterHandlers(router *mux.Router) {
 
 	// Storj's extensions, which are routed before ListBuckets because their keys aren't S3
 	// subresources.
-	apiRouter.Methods(http.MethodGet).Path(cmd.SlashSeparator).MatcherFunc(notVirtualHosted).Queries("attribution", "").HandlerFunc(api.ListBucketsWithAttributionHandler).Name("ListBucketsWithAttribution")
-	apiRouter.Methods(http.MethodGet).Path(cmd.SlashSeparator).MatcherFunc(notVirtualHosted).Queries("licenses", "").HandlerFunc(api.ListLicensesHandler).Name("ListLicenses")
+	apiRouter.Methods(http.MethodGet).Path("/").MatcherFunc(notVirtualHosted).Queries("attribution", "").HandlerFunc(api.ListBucketsWithAttributionHandler).Name("ListBucketsWithAttribution")
+	apiRouter.Methods(http.MethodGet).Path("/").MatcherFunc(notVirtualHosted).Queries("licenses", "").HandlerFunc(api.ListLicensesHandler).Name("ListLicenses")
 
-	apiRouter.Methods(http.MethodGet).Path(cmd.SlashSeparator).MatcherFunc(notVirtualHosted).MatcherFunc(withoutSubresources()).HandlerFunc(api.ListBucketsHandler).Name("ListBuckets")
+	apiRouter.Methods(http.MethodGet).Path("/").MatcherFunc(notVirtualHosted).MatcherFunc(withoutSubresources()).HandlerFunc(api.ListBucketsHandler).Name("ListBuckets")
 }
 
 // isListObjectsV2 is a matcher for requests with a list-type of 2. Like S3, it only looks at the
@@ -415,9 +415,6 @@ func (api *API) RegisterHandlers(router *mux.Router) {
 func isListObjectsV2(r *http.Request, _ *mux.RouteMatch) bool {
 	return r.URL.Query().Get("list-type") == "2"
 }
-
-// amzID2 is the header carrying the extended request ID.
-const amzID2 = "x-amz-id-2"
 
 // escapeQuerySemicolons is a matcher that always matches and escapes ';' in the query.
 func escapeQuerySemicolons(r *http.Request, _ *mux.RouteMatch) bool {
@@ -439,12 +436,12 @@ func restoreQueryHeaders(r *http.Request, _ *mux.RouteMatch) bool {
 		return true
 	}
 	query := r.URL.Query()
-	if !query.Has("AWSAccessKeyId") || !query.Has("Signature") {
+	if !query.Has(xhttp.AmzAccessKeyID) || !query.Has(xhttp.AmzSignatureV2) {
 		return true
 	}
 	for key, values := range query {
 		name := strings.ToLower(key)
-		if !strings.HasPrefix(name, "x-amz-") && name != "content-type" && name != "content-md5" {
+		if !strings.HasPrefix(name, strings.ToLower(xhttp.AmzPrefix)) && name != strings.ToLower(xhttp.ContentType) && name != strings.ToLower(xhttp.ContentMD5) {
 			continue
 		}
 		if len(values) != 1 || r.Header.Get(name) != "" || strings.ContainsFunc(values[0], func(c rune) bool {
@@ -492,7 +489,7 @@ func requestIDMiddleware(next http.Handler) http.Handler {
 		_, _ = rand.Read(hostID[:])
 		requestID := strings.ToUpper(hex.EncodeToString(id[:]))
 		w.Header().Set(xhttp.AmzRequestID, requestID)
-		w.Header().Set(amzID2, base64.StdEncoding.EncodeToString(hostID[:]))
+		w.Header().Set(xhttp.AmzID2, base64.StdEncoding.EncodeToString(hostID[:]))
 		// Handlers log with the request, so the request ID must be in its context. A ReqInfo that
 		// middleware outside the API put there is reused, so that it can read what handlers fill in.
 		reqInfo := logger.GetReqInfo(r.Context())

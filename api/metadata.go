@@ -28,30 +28,27 @@ import (
 	"github.com/amwolff/awsig"
 
 	"storj.io/gateway/api/apierr"
-	xhttp "storj.io/minio/cmd/http"
+	"storj.io/gateway/api/internal/xhttp"
 )
 
-const (
-	amzStorageClass          = "X-Amz-Storage-Class"
-	streamingContentEncoding = "aws-chunked"
-)
+const streamingContentEncoding = "aws-chunked"
 
 var metadataHeaders = []string{
-	"Cache-Control",
-	"Content-Encoding",
-	"Content-Disposition",
-	"Content-Language",
-	"Content-Type",
-	"Expires",
-	amzStorageClass,
+	xhttp.CacheControl,
+	xhttp.ContentEncoding,
+	xhttp.ContentDisposition,
+	xhttp.ContentLanguage,
+	xhttp.ContentType,
+	xhttp.Expires,
+	xhttp.AmzStorageClass,
 }
 
 // userMetadataKeyPrefixes contains the prefixes of user-defined metadata keys.
 // All values stored with a key starting with one of the following prefixes
 // must be extracted from the header.
 var userMetadataKeyPrefixes = []string{
-	"X-Amz-Meta-",
-	"X-Minio-Meta-",
+	xhttp.AmzMetaPrefix,
+	xhttp.MinIOMetaPrefix,
 }
 
 func extractMetadata(r *http.Request) (metadata map[string]string, err error) {
@@ -142,7 +139,7 @@ func ExtractMetadataFromQuery(reqURL *url.URL, metadata map[string]string) {
 	for _, key := range queryKeys {
 		canonKey := http.CanonicalHeaderKey(key)
 		// S3 ignores the storage class in any other casing.
-		if key == "x-amz-storage-class" {
+		if key == strings.ToLower(xhttp.AmzStorageClass) {
 			trackKey(key, canonKey)
 			continue
 		}

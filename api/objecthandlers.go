@@ -43,11 +43,11 @@ import (
 	"storj.io/common/errs2"
 	"storj.io/common/memory"
 	"storj.io/gateway/api/apierr"
+	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/minio/cmd"
 	"storj.io/minio/cmd/config/storageclass"
 	"storj.io/minio/cmd/crypto"
-	xhttp "storj.io/minio/cmd/http"
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
 	"storj.io/minio/pkg/hash"
 	"storj.io/minio/pkg/tags"
@@ -117,7 +117,7 @@ func (api *API) PutObjectAclHandler(w http.ResponseWriter, r *http.Request) {
 func checkACL(h http.Header, body []byte) error {
 	hasGrants := false
 	for name := range h {
-		if strings.HasPrefix(strings.ToLower(name), "x-amz-grant-") {
+		if strings.HasPrefix(strings.ToLower(name), strings.ToLower(xhttp.AmzGrantPrefix)) {
 			hasGrants = true
 		}
 	}
@@ -392,7 +392,7 @@ func (api *API) UploadPartHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header()[xhttp.ETag] = []string{"\"" + partInfo.ETag + "\""}
 	// Like S3, a part's checksum is returned without a type, even one computed for its upload.
 	if !setChecksumHeaders(w, r.Header, body) && partInfo.Checksum.Algorithm != objectlayer.ChecksumAlgorithmNone && !partInfo.Checksum.Default {
-		w.Header().Set(xAmzChecksumPrefix+partInfo.Checksum.Algorithm.String(), partInfo.Checksum.Value)
+		w.Header().Set(xhttp.AmzChecksumPrefix+partInfo.Checksum.Algorithm.String(), partInfo.Checksum.Value)
 	}
 
 	api.writeSuccessResponseHeadersOnly(w, r)
@@ -564,7 +564,7 @@ func (api *API) PutObjectHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Only whole-object checksums are verified, so a request for another type is rejected rather
 	// than answered with FULL_OBJECT.
-	if checksumType := r.Header.Get("X-Amz-Checksum-Type"); checksumType != "" && !strings.EqualFold(checksumType, "FULL_OBJECT") {
+	if checksumType := r.Header.Get(xhttp.AmzChecksumType); checksumType != "" && !strings.EqualFold(checksumType, "FULL_OBJECT") {
 		api.writeErrorResponse(w, r, apierr.CodeInvalidRequest)
 		return
 	}
@@ -592,8 +592,8 @@ func (api *API) PutObjectHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	crypto.RemoveSensitiveEntries(metadata)
 
-	if val, exists := metadata[amzStorageClass]; exists && val == storageclass.ONEZONE {
-		delete(metadata, amzStorageClass)
+	if val, exists := metadata[xhttp.AmzStorageClass]; exists && val == storageclass.ONEZONE {
+		delete(metadata, xhttp.AmzStorageClass)
 	}
 
 	if objTags := r.Header.Get(xhttp.AmzObjectTagging); objTags != "" {
@@ -768,7 +768,7 @@ func (api *API) GetObjectAttributesHandler(w http.ResponseWriter, r *http.Reques
 	var partsOptions *objectlayer.ObjectPartsOptions
 	if objectParts {
 		partsOptions = &objectlayer.ObjectPartsOptions{MaxParts: maxPartsList}
-		if maxParts := r.Header.Get("X-Amz-Max-Parts"); maxParts != "" {
+		if maxParts := r.Header.Get(xhttp.AmzMaxParts); maxParts != "" {
 			value, err := strconv.ParseInt(maxParts, 10, 32)
 			if err != nil {
 				api.writeErrorResponse(w, r, apierr.CodeInvalidMaxPartsHeader)
@@ -776,7 +776,7 @@ func (api *API) GetObjectAttributesHandler(w http.ResponseWriter, r *http.Reques
 			}
 			partsOptions.MaxParts = int(value)
 		}
-		if marker := r.Header.Get("X-Amz-Part-Number-Marker"); marker != "" {
+		if marker := r.Header.Get(xhttp.AmzPartNumberMarker); marker != "" {
 			value, err := strconv.ParseInt(marker, 10, 32)
 			if err != nil {
 				api.writeErrorResponse(w, r, apierr.CodeInvalidPartNumberMarkerHeader)
@@ -1130,7 +1130,7 @@ func (api *API) GetObjectHandler(w http.ResponseWriter, r *http.Request) {
 	// The lock type is ignored by our object layer.
 	var noLock objectlayer.LockType
 	reader, err := api.objectAPI.GetObjectNInfo(ctx, bucketName, objectKey, rangeSpec, r.Header, noLock, opts)
-	hasIfRange := len(r.Header.Values("If-Range")) > 0
+	hasIfRange := len(r.Header.Values(xhttp.IfRange)) > 0
 	switch {
 	case err == nil && rangeSpec != nil && !ifRangeMatches(reader.ObjInfo, r.Header):
 		// The object changed since the client got the validator, so the entire object is sent
@@ -1490,7 +1490,7 @@ func isInvalidRange(err error) bool {
 // and an empty value doesn't match. Like net/http, an ETag must match strongly and a date must
 // equal the modification time to the second.
 func ifRangeMatches(objInfo objectlayer.ObjectInfo, h http.Header) bool {
-	values := h.Values("If-Range")
+	values := h.Values(xhttp.IfRange)
 	if len(values) == 0 {
 		return true
 	}
@@ -1564,8 +1564,8 @@ func (api *API) rejectUnsupportedConditions(w http.ResponseWriter, r *http.Reque
 	ifMatch := strings.TrimSpace(r.Header.Get(xhttp.IfMatch))
 	hasIfNoneMatch := len(r.Header.Values(xhttp.IfNoneMatch)) > 0
 	unsupported := ifMatch == "*" && kind == conditionalWrite ||
-		r.Header.Get("X-Amz-If-Match-Size") != "" ||
-		r.Header.Get("X-Amz-If-Match-Last-Modified-Time") != "" ||
+		r.Header.Get(xhttp.AmzIfMatchSize) != "" ||
+		r.Header.Get(xhttp.AmzIfMatchLastModifiedTime) != "" ||
 		len(r.Header.Values(xhttp.IfModifiedSince)) > 0 ||
 		len(r.Header.Values(xhttp.IfUnmodifiedSince)) > 0 ||
 		hasIfNoneMatch && (kind == conditionalDelete || hasIfMatch)
@@ -1793,7 +1793,7 @@ func (api *API) CopyObjectHandler(w http.ResponseWriter, r *http.Request) {
 	if srcBucket == dstBucket && srcObject == dstObject && srcVersionID == "" && storageClass == "" &&
 		metadataDirective != replaceDirective && tagDirective != replaceDirective &&
 		len(r.Header.Values(xhttp.AmzServerSideEncryption)) == 0 &&
-		len(r.Header.Values("X-Amz-Server-Side-Encryption-Bucket-Key-Enabled")) == 0 {
+		len(r.Header.Values(xhttp.AmzServerSideEncryptionBucketKeyEnabled)) == 0 {
 		api.writeErrorResponse(w, r, apierr.CodeInvalidCopyDest)
 		return
 	}
@@ -1816,9 +1816,9 @@ func (api *API) CopyObjectHandler(w http.ResponseWriter, r *http.Request) {
 	switch storageClass {
 	case "":
 	case storageclass.ONEZONE:
-		delete(metadata, amzStorageClass)
+		delete(metadata, xhttp.AmzStorageClass)
 	default:
-		metadata[amzStorageClass] = storageClass
+		metadata[xhttp.AmzStorageClass] = storageClass
 	}
 
 	objTags := srcInfo.UserTags
@@ -1938,7 +1938,7 @@ func requestStorageClass(r *http.Request) string {
 	metadata := make(map[string]string)
 	ExtractMetadataFromQuery(r.URL, metadata)
 	ExtractMetadataFromHeader(r.Header, metadata)
-	return metadata[amzStorageClass]
+	return metadata[xhttp.AmzStorageClass]
 }
 
 // validateStorageClass returns an error for a storage class that objects can't be stored in.
@@ -2050,8 +2050,8 @@ func (api *API) CreateMultipartUploadHandler(w http.ResponseWriter, r *http.Requ
 	}
 	crypto.RemoveSensitiveEntries(metadata)
 
-	if val, exists := metadata[amzStorageClass]; exists && val == storageclass.ONEZONE {
-		delete(metadata, amzStorageClass)
+	if val, exists := metadata[xhttp.AmzStorageClass]; exists && val == storageclass.ONEZONE {
+		delete(metadata, xhttp.AmzStorageClass)
 	}
 
 	if objTags := r.Header.Get(xhttp.AmzObjectTagging); objTags != "" {
@@ -2101,8 +2101,8 @@ func (api *API) CreateMultipartUploadHandler(w http.ResponseWriter, r *http.Requ
 	}
 	// Like S3, the requested algorithm and type are returned, and not a default one.
 	if checksum := upload.Checksum; checksum.Algorithm != objectlayer.ChecksumAlgorithmNone && !checksum.Default {
-		w.Header().Set("X-Amz-Checksum-Algorithm", checksum.Algorithm.String())
-		w.Header().Set("X-Amz-Checksum-Type", checksumType(checksum))
+		w.Header().Set(xhttp.AmzChecksumAlgorithm, checksum.Algorithm.String())
+		w.Header().Set(xhttp.AmzChecksumType, checksumType(checksum))
 	}
 	api.writeSuccessResponseXML(w, r, encodedResp)
 }
