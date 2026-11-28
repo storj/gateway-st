@@ -924,14 +924,20 @@ func (layer *gatewayLayer) PutObject(ctx context.Context, bucket, object string,
 
 	lengthRange := opts.PostPolicy.Conditions.ContentLengthRange
 	if lengthRange.Valid {
+		// The size error is returned alone, so that minio's handlers, which match errors by their
+		// type, answer it. The layer has no logger, so a failed abort is only counted.
 		if size < lengthRange.Min {
-			abortErr := upload.Abort()
-			return objectlayer.ObjectInfo{}, errs.Combine(minio.ObjectTooSmall{}, abortErr)
+			if upload.Abort() != nil {
+				mon.Event("PutObject_abort_failed")
+			}
+			return objectlayer.ObjectInfo{}, minio.ObjectTooSmall{}
 		}
 
 		if size > lengthRange.Max {
-			abortErr := upload.Abort()
-			return objectlayer.ObjectInfo{}, errs.Combine(minio.ObjectTooLarge{}, abortErr)
+			if upload.Abort() != nil {
+				mon.Event("PutObject_abort_failed")
+			}
+			return objectlayer.ObjectInfo{}, minio.ObjectTooLarge{}
 		}
 	}
 

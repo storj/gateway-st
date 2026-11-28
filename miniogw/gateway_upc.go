@@ -144,8 +144,16 @@ func (layer *gatewayLayer) CopyObjectPart(
 		return objectlayer.PartInfo{}, ConvertError(err, srcBucket, srcObject)
 	}
 
+	// An error of the copy is returned alone, so that minio's handlers, which match errors by their
+	// type, answer it. The layer has no logger, so a failed close is only counted then.
 	defer func() {
-		err = errs.Combine(err, ConvertError(download.Close(), srcBucket, srcObject))
+		switch closeErr := download.Close(); {
+		case closeErr == nil:
+		case err == nil:
+			err = ConvertError(closeErr, srcBucket, srcObject)
+		default:
+			mon.Event("UploadPartCopy_close_failed")
+		}
 	}()
 
 	if size := download.Info().System.ContentLength; startOffset >= size || startOffset+length > size {
