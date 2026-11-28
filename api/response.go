@@ -520,8 +520,6 @@ func minioErrToAPIErrorCode(err error) (cmd.APIErrorCode, bool) {
 		return cmd.ErrNotImplemented, true
 	case errors.As(err, new(objectlayer.OperationTimedOut)):
 		return cmd.ErrOperationTimedOut, true
-	case errors.As(err, new(objectlayer.SlowDown)):
-		return cmd.ErrSlowDown, true
 	case errors.As(err, new(objectlayer.InvalidUploadID)):
 		return cmd.ErrNoSuchUpload, true
 	case errors.As(err, new(objectlayer.InvalidPart)):

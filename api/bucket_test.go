@@ -1153,9 +1153,9 @@ func TestListBucketsWithAttribution(t *testing.T) {
 		"<Bucket><Name>plain</Name>"+date+"<Attribution></Attribution></Bucket>"+
 		"</Buckets>")
 
-	resp = serve(t, &fakeObjectLayer{err: cmd.SlowDown{}}, http.MethodGet, "/?attribution", nil, nil)
+	resp = serve(t, &fakeObjectLayer{err: cmd.OperationTimedOut{}}, http.MethodGet, "/?attribution", nil, nil)
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, resp.Body)
-	require.Contains(t, resp.Body, "<Code>SlowDown</Code>")
+	require.Contains(t, resp.Body, "<Code>RequestTimeout</Code>")
 }
 
 func TestListLicenses(t *testing.T) {

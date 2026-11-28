@@ -182,7 +182,6 @@ type (
 	MethodNotAllowed               = cmd.MethodNotAllowed
 	PrefixAccessDenied             = cmd.PrefixAccessDenied
 	OperationTimedOut              = cmd.OperationTimedOut
-	SlowDown                       = cmd.SlowDown
 )
 
 // NewPutObjReader returns a PutObjReader that reads from r.

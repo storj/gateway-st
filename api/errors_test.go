@@ -48,7 +48,6 @@ func TestStorageErrorTranslation(t *testing.T) {
 		{cmd.IncompleteBody{}, "IncompleteBody", http.StatusBadRequest},
 		{cmd.NotImplemented{}, "NotImplemented", http.StatusNotImplemented},
 		{cmd.OperationTimedOut{}, "RequestTimeout", http.StatusServiceUnavailable},
-		{cmd.SlowDown{}, "SlowDown", http.StatusServiceUnavailable},
 		{cmd.InvalidUploadID{}, "NoSuchUpload", http.StatusNotFound},
 		{cmd.InvalidPart{}, "InvalidPart", http.StatusBadRequest},
 		{cmd.InvalidRange{}, "InvalidRange", http.StatusRequestedRangeNotSatisfiable},
@@ -103,7 +102,6 @@ func TestSlowDownRetryAfter(t *testing.T) {
 	}{
 		{6 * time.Second, miniogw.ErrSlowDown, "6"},
 		{1500 * time.Millisecond, miniogw.ErrSlowDown, "2"},
-		{6 * time.Second, cmd.SlowDown{}, "6"},
 		{0, miniogw.ErrSlowDown, ""},
 		{6 * time.Second, cmd.ObjectNotFound{}, ""},
 	} {
