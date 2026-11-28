@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	miniogo "github.com/minio/minio-go/v7"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -249,11 +250,19 @@ func TestErrors(t *testing.T) {
 		{objectlayer.NotImplemented{Message: "m"}, minio.NotImplemented{Message: "m"}},
 		{objectlayer.OperationTimedOut{}, minio.OperationTimedOut{}},
 		{objectlayer.PreConditionFailed{}, minio.PreConditionFailed{}},
+		{
+			apierr.Response{Code: "AccessDenied", Description: "Access Denied", HTTPStatusCode: http.StatusForbidden},
+			miniogo.ErrorResponse{Code: "AccessDenied", Message: "Access Denied", StatusCode: http.StatusForbidden},
+		},
 		{apierr.CodeMalformedXML, objectlock.ErrMalformedXML},
 		{apierr.CodeUnknownWORMModeDirective, objectlock.ErrUnknownWORMModeDirective},
+		{
+			apierr.CodeTooManyTags,
+			miniogo.ErrorResponse{Code: "BadRequest", Message: "Tags cannot be more than 50", StatusCode: http.StatusBadRequest},
+		},
 		// Other errors, such as ones that implement minio.APIErrorProvider, are returned as they
 		// are.
-		{apierr.CodeInternal, apierr.CodeInternal},
+		{apierr.Code(-1), apierr.Code(-1)},
 		{unknown, unknown},
 		{nil, nil},
 	} {

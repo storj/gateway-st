@@ -18,8 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"storj.io/gateway/api"
+	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/gateway/miniogw"
 )
 
 func TestStorageErrorTranslation(t *testing.T) {
@@ -99,9 +99,9 @@ func TestSlowDownRetryAfter(t *testing.T) {
 		err        error
 		expected   string
 	}{
-		{6 * time.Second, miniogw.ErrSlowDown, "6"},
-		{1500 * time.Millisecond, miniogw.ErrSlowDown, "2"},
-		{0, miniogw.ErrSlowDown, ""},
+		{6 * time.Second, apierr.CodeSlowDown, "6"},
+		{1500 * time.Millisecond, apierr.CodeSlowDown, "2"},
+		{0, apierr.CodeSlowDown, ""},
 		{6 * time.Second, objectlayer.ObjectNotFound{}, ""},
 	} {
 		router := mux.NewRouter()

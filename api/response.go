@@ -38,7 +38,6 @@ import (
 
 	"github.com/amwolff/awsig"
 	"github.com/gorilla/mux"
-	miniogo "github.com/minio/minio-go/v7"
 
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/internal/xhttp"
@@ -351,14 +350,6 @@ func errToResponse(err error) (resp apierr.Response, matched bool) {
 		return resp, true
 	}
 
-	if miniogoResp := (miniogo.ErrorResponse{}); errors.As(err, &miniogoResp) {
-		return apierr.Response{
-			Code:           miniogoResp.Code,
-			Description:    miniogoResp.Message,
-			HTTPStatusCode: miniogoResp.StatusCode,
-		}, true
-	}
-
 	if code := apierr.Code(0); errors.As(err, &code) {
 		var ok bool
 		resp, ok = code.ToResponse()
@@ -391,14 +382,6 @@ func errToResponse(err error) (resp apierr.Response, matched bool) {
 			return resp, true
 		}
 		return apierr.Response{}, false
-	}
-
-	if tagErr := (tagError{}); errors.As(err, &tagErr) {
-		return apierr.Response{
-			Code:           tagErr.Code(),
-			Description:    tagErr.Error(),
-			HTTPStatusCode: http.StatusBadRequest,
-		}, true
 	}
 
 	// miniogw.ConvertError makes every io.ErrUnexpectedEOF IncompleteBody, but only a truncated

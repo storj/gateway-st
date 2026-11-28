@@ -857,3 +857,153 @@
   code: InvalidArgument
   description: An object key name filtering rule defined with overlapping prefixes, overlapping suffixes, or overlapping combinations of prefixes and suffixes for the same event types.
   http_status: 400
+
+- name: TooManyObjectTags
+  code: BadRequest
+  description: Object tags cannot be greater than 10
+  http_status: 400
+
+- name: InvalidTagKey
+  code: InvalidTag
+  description: The TagKey you have provided is invalid
+  http_status: 400
+
+- name: InvalidTagValue
+  code: InvalidTag
+  description: The TagValue you have provided is invalid
+  http_status: 400
+
+- name: AWSObjectTagKey
+  code: InvalidTag
+  description: 'Your TagKey cannot be prefixed with aws:'
+  http_status: 400
+
+- name: AWSBucketTagKey
+  code: InvalidTag
+  description: System tags cannot be added/updated by requester
+  http_status: 400
+
+- name: CreateBucketAWSTagKey
+  code: InvalidTag
+  description: 'User-defined tag keys can''t start with "aws:". This prefix is reserved for system tags. Remove "aws:" from your tag keys and try again.'
+  http_status: 400
+
+- name: CreateBucketAWSTagKeyAnyCase
+  code: InvalidTag
+  description: 'Invalid Tag. Tags cannot start with "aws:"(case insensitive) unless they are System Tags that start with "aws:"(case sensitive)'
+  http_status: 400
+
+- name: TooManyBucketTags
+  code: BadRequest
+  description: Bucket tag count cannot be greater than 50
+  http_status: 400
+
+- name: TooManyTags
+  code: BadRequest
+  description: Tags cannot be more than 50
+  http_status: 400
+
+- name: DuplicateTagKey
+  code: InvalidTag
+  description: Cannot provide multiple Tags with the same key
+  http_status: 400
+
+- name: DeleteObjectsInternalError
+  code: InternalError
+  description: An internal error occurred.
+  http_status: 500
+
+- name: DeleteObjectsAccessDenied
+  code: AccessDenied
+  description: Access Denied.
+  http_status: 403
+
+- name: BandwidthLimitExceeded
+  code: BandwidthLimitExceeded
+  description: You have reached your project bandwidth limit.
+  http_status: 403
+
+- name: StorageLimitExceeded
+  code: StorageLimitExceeded
+  description: You have reached your project storage limit.
+  http_status: 403
+
+- name: SegmentsLimitExceeded
+  code: SegmentsLimitExceeded
+  description: You have reached your project segment limit.
+  http_status: 403
+
+- name: InvalidTTL
+  code: InvalidTTL
+  description: The TTL you have specified is invalid.
+  http_status: 400
+
+- name: SlowDown
+  code: SlowDown
+  description: Please reduce your request rate.
+  http_status: 429
+
+- name: BucketObjectLockNotEnabled
+  code: InvalidRequest
+  description: Bucket is missing Object Lock Configuration
+  http_status: 400
+
+- name: BucketInvalidObjectLockConfig
+  code: InvalidArgument
+  description: Bucket Object Lock configuration is invalid
+  http_status: 400
+
+- name: BucketInvalidStateObjectLock
+  code: InvalidBucketState
+  description: Object lock requires bucket versioning to be enabled
+  http_status: 409
+
+- name: RetentionNotFound
+  code: NoSuchObjectLockConfiguration
+  description: Object is missing retention configuration
+  http_status: 404
+
+- name: ObjectProtected
+  code: AccessDenied
+  description: Access Denied because object protected by object lock
+  http_status: 403
+
+- name: BucketInvalidPlacement
+  code: InvalidLocationConstraint
+  description: The specified location constraint is not valid.
+  http_status: 400
+
+- name: BucketConflictingPlacement
+  code: InvalidLocationConstraint
+  description: A location constraint can't be specified because the project has a default placement.
+  http_status: 400
+
+- name: TooManyBuckets
+  code: TooManyBuckets
+  description: You have attempted to create more buckets than allowed.
+  http_status: 400
+
+- name: ObjectKeyMissing
+  code: UserKeyMustBeSpecified
+  description: An object key was not provided.
+  http_status: 400
+
+- name: ObjectKeyTooLong
+  code: KeyTooLongError
+  description: A provided object key is too long.
+  http_status: 400
+
+- name: ObjectVersionInvalid
+  code: InvalidVersion
+  description: A provided object version ID is invalid.
+  http_status: 400
+
+- name: DeleteObjectsNoItems
+  code: MalformedXML
+  description: The list of objects must contain at least one item.
+  http_status: 400
+
+- name: DeleteObjectsTooManyItems
+  code: MalformedXML
+  description: The list of objects contains too many items.
+  http_status: 400

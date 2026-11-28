@@ -13,7 +13,7 @@ import (
 
 func TestErrUnsupportedListingHasStatusCode(t *testing.T) {
 	err := ErrUnsupportedListing(time.Now())
-	assert.Equal(t, http.StatusNotImplemented, err.StatusCode)
+	assert.Equal(t, http.StatusNotImplemented, err.HTTPStatusCode)
 }
 
 func TestLimitResultsWithAlignment(t *testing.T) {

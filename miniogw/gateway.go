@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/amwolff/awsig"
-	miniogo "github.com/minio/minio-go/v7"
 	"github.com/spacemonkeygo/monkit/v3"
 	"github.com/zeebo/errs"
 
@@ -48,18 +47,10 @@ var (
 	mon, ek = monkit.Package(), eventkit.Package()
 
 	// ErrInternalError is a generic error response for internal errors.
-	ErrInternalError = miniogo.ErrorResponse{
-		Code:       "InternalError",
-		StatusCode: http.StatusInternalServerError,
-		Message:    "An internal error occurred.",
-	}
+	ErrInternalError = apierr.CodeDeleteObjectsInternalError
 
 	// ErrAccessDenied indicates that a user is not allowed to perform the requested operation.
-	ErrAccessDenied = miniogo.ErrorResponse{
-		Code:       "AccessDenied",
-		StatusCode: http.StatusForbidden,
-		Message:    "Access Denied.",
-	}
+	ErrAccessDenied = apierr.CodeDeleteObjectsAccessDenied
 
 	// ErrBandwidthLimitExceeded is a custom error for when a user has reached their
 	// Satellite bandwidth limit.
@@ -68,11 +59,7 @@ var (
 	// is not an official status code and rarely used outside of Apache/cPanel.
 	// In this case though the user can solve it themselves by getting a
 	// limit increase, so it should be treated as a 4xx level error, not 5xx.
-	ErrBandwidthLimitExceeded = miniogo.ErrorResponse{
-		Code:       "BandwidthLimitExceeded",
-		StatusCode: http.StatusForbidden,
-		Message:    "You have reached your project bandwidth limit.",
-	}
+	ErrBandwidthLimitExceeded = apierr.CodeBandwidthLimitExceeded
 
 	// ErrStorageLimitExceeded is a custom error for when a user has reached their
 	// Satellite storage limit.
@@ -82,27 +69,15 @@ var (
 	// physically store any further data, e.g. the disk has filled up. In this
 	// case though the user can solve this themselves by upgrading their plan,
 	// so it should be treated as a 4xx level error, not 5xx.
-	ErrStorageLimitExceeded = miniogo.ErrorResponse{
-		Code:       "StorageLimitExceeded",
-		StatusCode: http.StatusForbidden,
-		Message:    "You have reached your project storage limit.",
-	}
+	ErrStorageLimitExceeded = apierr.CodeStorageLimitExceeded
 
 	// ErrSegmentsLimitExceeded is a custom error for when a user has reached their
 	// Satellite segment limit.
-	ErrSegmentsLimitExceeded = miniogo.ErrorResponse{
-		Code:       "SegmentsLimitExceeded",
-		StatusCode: http.StatusForbidden,
-		Message:    "You have reached your project segment limit.",
-	}
+	ErrSegmentsLimitExceeded = apierr.CodeSegmentsLimitExceeded
 
 	// ErrInvalidTTL indicates that the value under
 	// X-Amz-Meta-Object-Expires/X-Minio-Meta-Object-Expires couldn't be parsed.
-	ErrInvalidTTL = miniogo.ErrorResponse{
-		Code:       "InvalidTTL",
-		Message:    "The TTL you have specified is invalid.",
-		StatusCode: http.StatusBadRequest,
-	}
+	ErrInvalidTTL = apierr.CodeInvalidTTL
 
 	// objectTTLKeyAliases is the list of all supported object TTL keys in custom metadata.
 	objectTTLKeyAliases = []string{
@@ -117,98 +92,39 @@ var (
 	// because minio doesn't expect this error would be returned by the object
 	// API. e.g. it would map errors like `minio.InsufficientWriteQuorum` to
 	// `minio.SlowDown`, but not SlowDown to itself.
-	ErrSlowDown = miniogo.ErrorResponse{
-		Code:       "SlowDown",
-		StatusCode: http.StatusTooManyRequests,
-		Message:    "Please reduce your request rate.",
-	}
+	ErrSlowDown = apierr.CodeSlowDown
 
 	// ErrBucketObjectLockNotEnabled is a custom error for when a user is trying to perform OL operation for a bucket
 	// with no OL enabled.
-	ErrBucketObjectLockNotEnabled = miniogo.ErrorResponse{
-		Code:       "InvalidRequest",
-		StatusCode: http.StatusBadRequest,
-		Message:    "Bucket is missing Object Lock Configuration",
-	}
+	ErrBucketObjectLockNotEnabled = apierr.CodeBucketObjectLockNotEnabled
 
 	// ErrBucketInvalidObjectLockConfig is a custom error for when a user attempts to set
 	// an invalid Object Lock configuration on a bucket.
-	ErrBucketInvalidObjectLockConfig = miniogo.ErrorResponse{
-		Code:       "InvalidArgument",
-		StatusCode: http.StatusBadRequest,
-		Message:    "Bucket Object Lock configuration is invalid",
-	}
+	ErrBucketInvalidObjectLockConfig = apierr.CodeBucketInvalidObjectLockConfig
 
 	// ErrBucketInvalidStateObjectLock is a custom error for when a user attempts to upload an object with retention
 	// configuration but the bucket does not have versioning enabled. It's also for the case of suspending versioning
 	// on a bucket when object lock is enabled.
-	ErrBucketInvalidStateObjectLock = miniogo.ErrorResponse{
-		Code:       "InvalidBucketState",
-		StatusCode: http.StatusConflict,
-		Message:    "Object lock requires bucket versioning to be enabled",
-	}
+	ErrBucketInvalidStateObjectLock = apierr.CodeBucketInvalidStateObjectLock
 
 	// ErrRetentionNotFound is a custom error returned when attempting to get retention config for an object
 	// that doesn't have any.
-	ErrRetentionNotFound = miniogo.ErrorResponse{
-		Code:       "NoSuchObjectLockConfiguration",
-		StatusCode: http.StatusNotFound,
-		Message:    "Object is missing retention configuration",
-	}
+	ErrRetentionNotFound = apierr.CodeRetentionNotFound
 
 	// ErrObjectProtected is a custom error returned when attempting to make any action with an object protected by
 	// object lock configuration.
-	ErrObjectProtected = miniogo.ErrorResponse{
-		Code:       "AccessDenied",
-		StatusCode: http.StatusForbidden,
-		Message:    "Access Denied because object protected by object lock",
-	}
-
-	// ErrBucketTooManyTags is a custom error returned when a user attempts to set more than 50 tags on a bucket.
-	// Note: https://docs.aws.amazon.com/AmazonS3/latest/API/ErrorResponses.html documents "TooManyTags"
-	// but in practice it actually responds with "BadRequest".
-	ErrBucketTooManyTags = miniogo.ErrorResponse{
-		Code:       "BadRequest",
-		StatusCode: http.StatusBadRequest,
-		Message:    "The number of tags exceeds the limit of 50 tags.",
-	}
-
-	// ErrBucketInvalidTag is a custom error returned when a user attempts to set an invalid tag on a bucket.
-	ErrBucketInvalidTag = miniogo.ErrorResponse{
-		Code:       "InvalidTag",
-		StatusCode: http.StatusBadRequest,
-		Message:    "This request contains a tag key or value that isn't valid.",
-	}
-
-	// ErrBucketDuplicateTag is a custom error returned when a user attempts to set duplicate tags on a bucket.
-	ErrBucketDuplicateTag = miniogo.ErrorResponse{
-		Code:       "InvalidTag",
-		StatusCode: http.StatusBadRequest,
-		Message:    "There are duplicate tag keys in your request.",
-	}
+	ErrObjectProtected = apierr.CodeObjectProtected
 
 	// ErrBucketInvalidPlacement is returned when a bucket is created with a location constraint that isn't a placement
 	// available to the project.
-	ErrBucketInvalidPlacement = miniogo.ErrorResponse{
-		Code:       "InvalidLocationConstraint",
-		StatusCode: http.StatusBadRequest,
-		Message:    "The specified location constraint is not valid.",
-	}
+	ErrBucketInvalidPlacement = apierr.CodeBucketInvalidPlacement
 
 	// ErrBucketConflictingPlacement is returned when a bucket is created with a location constraint in a project that
 	// has a default placement.
-	ErrBucketConflictingPlacement = miniogo.ErrorResponse{
-		Code:       "InvalidLocationConstraint",
-		StatusCode: http.StatusBadRequest,
-		Message:    "A location constraint can't be specified because the project has a default placement.",
-	}
+	ErrBucketConflictingPlacement = apierr.CodeBucketConflictingPlacement
 
 	// ErrTooManyBuckets is returned when the project has reached its bucket limit.
-	ErrTooManyBuckets = miniogo.ErrorResponse{
-		Code:       "TooManyBuckets",
-		StatusCode: http.StatusBadRequest,
-		Message:    "You have attempted to create more buckets than allowed.",
-	}
+	ErrTooManyBuckets = apierr.CodeTooManyBuckets
 
 	// ErrNoUplinkProject is a custom error that indicates there was no
 	// `*uplink.Project` in the context for the gateway to pick up. This error
@@ -217,54 +133,19 @@ var (
 	ErrNoUplinkProject = errs.Class("uplink project")
 
 	// ErrObjectKeyMissing is returned by DeleteObjects when an object key is missing.
-	ErrObjectKeyMissing = miniogo.ErrorResponse{
-		Code:       "UserKeyMustBeSpecified",
-		Message:    "An object key was not provided.",
-		StatusCode: http.StatusBadRequest,
-	}
+	ErrObjectKeyMissing = apierr.CodeObjectKeyMissing
 
 	// ErrObjectKeyTooLong is returned by DeleteObjects when the length of an object key exceeds the limit.
-	ErrObjectKeyTooLong = miniogo.ErrorResponse{
-		Code:       "KeyTooLongError",
-		Message:    "A provided object key is too long.",
-		StatusCode: http.StatusBadRequest,
-	}
-
-	// ErrMetadataTooLarge is returned when an object's metadata is larger than the satellite allows
-	// once encrypted.
-	ErrMetadataTooLarge = miniogo.ErrorResponse{
-		Code:       "MetadataTooLarge",
-		Message:    "Your metadata headers exceed the maximum allowed metadata size.",
-		StatusCode: http.StatusBadRequest,
-	}
+	ErrObjectKeyTooLong = apierr.CodeObjectKeyTooLong
 
 	// ErrObjectVersionInvalid is returned by DeleteObjects when an object version is malformed.
-	ErrObjectVersionInvalid = miniogo.ErrorResponse{
-		Code:       "InvalidVersion",
-		Message:    "A provided object version ID is invalid.",
-		StatusCode: http.StatusBadRequest,
-	}
+	ErrObjectVersionInvalid = apierr.CodeObjectVersionInvalid
 
 	// ErrDeleteObjectsNoItems is returned by DeleteObjects when no objects are specified for deletion.
-	ErrDeleteObjectsNoItems = miniogo.ErrorResponse{
-		Code:       "MalformedXML",
-		Message:    "The list of objects must contain at least one item.",
-		StatusCode: http.StatusBadRequest,
-	}
+	ErrDeleteObjectsNoItems = apierr.CodeDeleteObjectsNoItems
 
 	// ErrDeleteObjectsTooManyItems is returned by DeleteObjects when too many objects are specified for deletion.
-	ErrDeleteObjectsTooManyItems = miniogo.ErrorResponse{
-		Code:       "MalformedXML",
-		Message:    "The list of objects contains too many items.",
-		StatusCode: http.StatusBadRequest,
-	}
-
-	// ErrFailedPrecondition is returned when a precondition is not met, such as If-None-Match for conditional writes.
-	ErrFailedPrecondition = miniogo.ErrorResponse{
-		Code:       "PreconditionFailed",
-		Message:    "At least one of the pre-conditions you specified did not hold",
-		StatusCode: http.StatusPreconditionFailed,
-	}
+	ErrDeleteObjectsTooManyItems = apierr.CodeDeleteObjectsTooManyItems
 )
 
 // DeleteMarkerError is returned by GetObjectInfo and GetObjectNInfo when the
@@ -1057,7 +938,7 @@ func (layer *gatewayLayer) CopyObject(ctx context.Context, srcBucket, srcObject,
 			return objectlayer.ObjectInfo{}, err
 		}
 		if len(destOpts.IfNoneMatch) > 0 {
-			return objectlayer.ObjectInfo{}, ErrFailedPrecondition
+			return objectlayer.ObjectInfo{}, apierr.CodePreconditionFailed
 		}
 
 		upsertObjectMetadata(srcInfo.UserDefined, info.Custom)
@@ -1949,7 +1830,7 @@ func ConvertError(err error, bucketName, object string) error {
 	case errors.Is(err, versioned.ErrMethodNotAllowed):
 		return objectlayer.MethodNotAllowed{Bucket: bucketName, Object: object}
 	case errors.Is(err, versioned.ErrMetadataTooLarge):
-		return ErrMetadataTooLarge
+		return apierr.CodeMetadataTooLarge
 	case errors.Is(err, io.ErrUnexpectedEOF):
 		// MinIO's handlers can't tell a truncated request body from a backend error, so every
 		// io.ErrUnexpectedEOF is IncompleteBody. Err keeps the cause for the api package, which can.
@@ -1957,7 +1838,7 @@ func ConvertError(err error, bucketName, object string) error {
 		// TODO: return the error unchanged once storj.io/minio is dropped.
 		return objectlayer.IncompleteBody{Bucket: bucketName, Object: object, Err: err}
 	case errors.Is(err, versioned.ErrFailedPrecondition):
-		return ErrFailedPrecondition
+		return apierr.CodePreconditionFailed
 	case errors.Is(err, versioned.ErrUnexpectedChecksumAlgorithm):
 		return objectlayer.ErrCopyChecksumAlgorithm
 	case errors.Is(err, versioned.ErrUnimplemented), errors.Is(err, bucket.ErrUnimplemented), errors.Is(err, versioned.ErrChecksumsUnsupported):
@@ -2020,19 +1901,21 @@ func asDeleteObjectsError(err error) error {
 	return nil
 }
 
-// asBucketTaggingError converts bucket tagging errors. For the most part, minio will already
-// validate tags when parsing the request before the object API layer is called, so these
-// are a fallback incase that doesn't happen.
+// asBucketTaggingError converts bucket tagging errors. The api package's and minio's parsers
+// check tags before the layer is called, but the satellite's checks differ, such as by allowing
+// only decimal digits, so its refusals are answered the way the api package answers them.
 func asBucketTaggingError(bucketName string, err error) error {
 	switch {
 	case errors.Is(err, bucket.ErrTagsNotFound):
 		return objectlayer.BucketTaggingNotFound{Bucket: bucketName}
 	case errors.Is(err, bucket.ErrTooManyTags):
-		return ErrBucketTooManyTags
-	case errors.Is(err, bucket.ErrTagKeyInvalid), errors.Is(err, bucket.ErrTagValueInvalid):
-		return ErrBucketInvalidTag
+		return apierr.CodeTooManyTags
+	case errors.Is(err, bucket.ErrTagKeyInvalid):
+		return apierr.CodeInvalidTagKey
+	case errors.Is(err, bucket.ErrTagValueInvalid):
+		return apierr.CodeInvalidTagValue
 	case errors.Is(err, bucket.ErrTagKeyDuplicate):
-		return ErrBucketDuplicateTag
+		return apierr.CodeDuplicateTagKey
 	}
 	return nil
 }

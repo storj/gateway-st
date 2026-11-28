@@ -4,12 +4,14 @@
 package miniogw_test
 
 import (
+	"errors"
 	"net/http"
 	"sort"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
@@ -228,6 +230,24 @@ func TestBucketTagging(t *testing.T) {
 				},
 			})
 			requireS3Error(t, err, http.StatusBadRequest, "BadRequest")
+		})
+
+		// The parsers allow any Unicode number in tags, but the satellite only allows decimal digits,
+		// so it refuses these itself, and the gateway answers like the parsers do.
+		t.Run("Tag the satellite refuses", func(t *testing.T) {
+			for _, tt := range []struct{ key, value, message string }{
+				{"½", "value", "The TagKey you have provided is invalid"},
+				{"key", "½", "The TagValue you have provided is invalid"},
+			} {
+				_, err := client.PutBucketTagging(ctx, &s3.PutBucketTaggingInput{
+					Bucket:  new(bucketName),
+					Tagging: &types.Tagging{TagSet: []types.Tag{{Key: new(tt.key), Value: new(tt.value)}}},
+				})
+				requireS3Error(t, err, http.StatusBadRequest, "InvalidTag")
+				apiErr, ok := errors.AsType[smithy.APIError](err)
+				require.True(t, ok)
+				require.Equal(t, tt.message, apiErr.ErrorMessage())
+			}
 		})
 	})
 }

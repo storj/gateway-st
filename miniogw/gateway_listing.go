@@ -12,13 +12,13 @@ import (
 	"strings"
 	"time"
 
-	miniogo "github.com/minio/minio-go/v7"
 	"github.com/spacemonkeygo/monkit/v3"
 
 	"storj.io/common/encryption"
 	"storj.io/common/grant"
 	"storj.io/common/storj"
 	"storj.io/eventkit"
+	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/uplink"
 	"storj.io/uplink/private/access"
@@ -32,24 +32,13 @@ var ErrTooManyItemsToList = objectlayer.NotImplemented{
 	Message: "ListObjects(V2): listing too many items for gateway-side filtering using arbitrary delimiter/prefix",
 }
 
-// ErrVersionIDMarkerWithoutKeyMarker is returned for ListObjectVersions
-// when a version-id marker has been specified without a key marker.
-var ErrVersionIDMarkerWithoutKeyMarker = func(bucketName string) miniogo.ErrorResponse {
-	return miniogo.ErrorResponse{
-		Code:       "InvalidArgument",
-		Message:    "A version-id marker cannot be specified without a key marker.",
-		BucketName: bucketName,
-		StatusCode: http.StatusBadRequest,
-	}
-}
-
 // ErrUnsupportedListing is returned when attempting to use ListObjects
 // with an unsupported prefix or delimiter.
-var ErrUnsupportedListing = func(deadline time.Time) miniogo.ErrorResponse {
-	return miniogo.ErrorResponse{
-		Code:       "NotImplemented",
-		Message:    "Projects with self-managed encryption created after " + deadline.Format(time.RFC3339) + " only support empty prefixes/delimiters or those ending with '/'.",
-		StatusCode: http.StatusNotImplemented,
+var ErrUnsupportedListing = func(deadline time.Time) apierr.Response {
+	return apierr.Response{
+		Code:           "NotImplemented",
+		Description:    "Projects with self-managed encryption created after " + deadline.Format(time.RFC3339) + " only support empty prefixes/delimiters or those ending with '/'.",
+		HTTPStatusCode: http.StatusNotImplemented,
 	}
 }
 
@@ -645,7 +634,7 @@ func (layer *gatewayLayer) ListObjectVersions(ctx context.Context, bucket, prefi
 	}
 
 	if len(marker) == 0 && len(versionMarker) != 0 {
-		return objectlayer.ListObjectVersionsInfo{}, ErrVersionIDMarkerWithoutKeyMarker(bucket)
+		return objectlayer.ListObjectVersionsInfo{}, apierr.CodeVersionIDMarkerWithoutKeyMarker
 	}
 
 	if delimiter != "" && delimiter != "/" {

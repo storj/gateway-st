@@ -26,7 +26,6 @@ import (
 	"storj.io/gateway/api"
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/gateway/miniogw"
 )
 
 // bucketObjectLayer extends fakeObjectLayer with the bucket-level methods used by these tests.
@@ -187,7 +186,7 @@ func TestCreateBucketLocation(t *testing.T) {
 		makeBucketWithLocation: func(_ context.Context, _ string, opts objectlayer.BucketOptions) error {
 			got = opts
 			if opts.Location == "invalid" {
-				return miniogw.ErrBucketInvalidPlacement
+				return apierr.CodeBucketInvalidPlacement
 			}
 			return nil
 		},
@@ -520,11 +519,11 @@ func TestPutBucketVersioning(t *testing.T) {
 
 func TestBackendEOFIsInternalError(t *testing.T) {
 	// An io.EOF from the object layer isn't an XML parsing error, and an io.ErrUnexpectedEOF isn't
-	// an incomplete request body, even as the IncompleteBody miniogw.ConvertError makes of it.
+	// an incomplete request body, even as the IncompleteBody that miniogw.ConvertError makes of it.
 	for _, eof := range []error{io.EOF, io.ErrUnexpectedEOF} {
 		objectAPI := &fakeObjectLayer{
 			getObjectInfo: func(_ context.Context, bucket, object string, _ objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
-				return objectlayer.ObjectInfo{}, miniogw.ConvertError(fmt.Errorf("download: %w", eof), bucket, object)
+				return objectlayer.ObjectInfo{}, convertError(fmt.Errorf("download: %w", eof), bucket, object)
 			},
 		}
 
@@ -540,7 +539,7 @@ type copyingPutObjectLayer struct {
 
 func (copyingPutObjectLayer) PutObject(_ context.Context, bucket, object string, data *objectlayer.PutObjReader, _ objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
 	_, err := io.Copy(io.Discard, data)
-	return objectlayer.ObjectInfo{}, miniogw.ConvertError(err, bucket, object)
+	return objectlayer.ObjectInfo{}, convertError(err, bucket, object)
 }
 
 func TestTruncatedBodyIsIncompleteBody(t *testing.T) {
@@ -1073,7 +1072,7 @@ func TestListObjectVersionsVersionIDMarker(t *testing.T) {
 		listObjectVersions: func(_ context.Context, bucket, _, marker, versionMarker, _ string, _ int) (objectlayer.ListObjectVersionsInfo, error) {
 			got = versionMarker
 			if marker == "" && versionMarker != "" {
-				return objectlayer.ListObjectVersionsInfo{}, miniogw.ErrVersionIDMarkerWithoutKeyMarker(bucket)
+				return objectlayer.ListObjectVersionsInfo{}, apierr.CodeVersionIDMarkerWithoutKeyMarker
 			}
 			return objectlayer.ListObjectVersionsInfo{}, nil
 		},
@@ -1379,7 +1378,7 @@ func TestObjectLockMessagesLikeS3(t *testing.T) {
 	// The object layers answer these two with the same generic message.
 	for _, layerErr := range []error{
 		apierr.Response{Code: "InvalidBucketState", Description: "Object lock requires bucket versioning to be enabled", HTTPStatusCode: http.StatusConflict},
-		miniogw.ErrBucketInvalidStateObjectLock,
+		apierr.CodeBucketInvalidStateObjectLock,
 	} {
 		resp = put(&lockConfigObjectLayer{fakeObjectLayer: &fakeObjectLayer{}, err: layerErr}, "/bucket?object-lock", rule("<Mode>GOVERNANCE</Mode><Days>1</Days>"))
 		require.Equal(t, http.StatusConflict, resp.StatusCode, resp.Body)
@@ -1408,7 +1407,7 @@ func TestGetObjectRetentionMissingLikeS3(t *testing.T) {
 	for _, layerErr := range []error{
 		nil,
 		apierr.Response{Code: "NoSuchObjectLockConfiguration", Description: "Object is missing retention configuration", HTTPStatusCode: http.StatusNotFound},
-		miniogw.ErrRetentionNotFound,
+		apierr.CodeRetentionNotFound,
 	} {
 		resp := serve(t, retentionLayer{&fakeObjectLayer{}, layerErr}, http.MethodGet, "/bucket/key?retention", nil, nil)
 		require.Equal(t, http.StatusNotFound, resp.StatusCode, resp.Body)

@@ -1716,7 +1716,7 @@ func TestListObjectsUnsupportedListingDeadline(t *testing.T) {
 			defer func() { require.NoError(t, layer.Shutdown(ctxWithProject)) }()
 
 			_, err = layer.ListObjects(ctxWithProject, bucketName, "photos"+arbitraryDelimiter, "", arbitraryDelimiter, 10)
-			require.ErrorIs(t, err, miniogw.ErrUnsupportedListing(deadline))
+			require.ErrorIs(t, err, minioErr(miniogw.ErrUnsupportedListing(deadline)))
 
 			// optimizations still work, however.
 			result, err := layer.ListObjects(ctxWithProject, bucketName, arbitraryPrefix, "", "/", 10)

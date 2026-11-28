@@ -115,10 +115,10 @@ func TestValidateTaggingHeaderLikeS3(t *testing.T) {
 		{"=a=", apierr.CodeInvalidTaggingHeader},
 		{"a=1&=", apierr.CodeInvalidTaggingHeader},
 		// A semicolon is part of a tag, not a separator.
-		{";", errInvalidTagKey},
-		{"a;b=1", errInvalidTagKey},
-		{"a=1;", errInvalidTagValue},
-		{"a=1;b", errInvalidTagValue},
+		{";", apierr.CodeInvalidTagKey},
+		{"a;b=1", apierr.CodeInvalidTagKey},
+		{"a=1;", apierr.CodeInvalidTagValue},
+		{"a=1;b", apierr.CodeInvalidTagValue},
 		{"a=1;b=2", apierr.CodeInvalidTaggingHeader},
 	} {
 		_, err := validateTaggingHeader(tt.header)

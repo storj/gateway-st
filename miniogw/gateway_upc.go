@@ -14,13 +14,13 @@ import (
 	"strings"
 	"time"
 
-	miniogo "github.com/minio/minio-go/v7"
 	"github.com/zeebo/errs"
 
 	"storj.io/common/memory"
 	"storj.io/common/sync2"
 	"storj.io/common/uuid"
 	"storj.io/eventkit"
+	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/uplink"
 	"storj.io/uplink/private/bucket"
@@ -156,10 +156,10 @@ func (layer *gatewayLayer) CopyObjectPart(
 	}()
 
 	if size := download.Info().System.ContentLength; startOffset >= size || startOffset+length > size {
-		return objectlayer.PartInfo{}, miniogo.ErrorResponse{
-			Code:       "InvalidRange",
-			Message:    "The requested range cannot be satisfied.",
-			StatusCode: http.StatusRequestedRangeNotSatisfiable,
+		return objectlayer.PartInfo{}, apierr.Response{
+			Code:           "InvalidRange",
+			Description:    "The requested range cannot be satisfied.",
+			HTTPStatusCode: http.StatusRequestedRangeNotSatisfiable,
 		}
 	}
 

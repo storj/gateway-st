@@ -7,6 +7,8 @@ import "net/http"
 const (
 	CodeNone Code = iota
 	CodeARNNotification
+	CodeAWSBucketTagKey
+	CodeAWSObjectTagKey
 	CodeAccessControlListNotSupported
 	CodeAccessDenied
 	CodeAnonymousResponseHeaders
@@ -17,8 +19,14 @@ const (
 	CodeAuthorizationQueryParameters
 	CodeBadDigest
 	CodeBadRequest
+	CodeBandwidthLimitExceeded
 	CodeBucketAlreadyExists
+	CodeBucketConflictingPlacement
+	CodeBucketInvalidObjectLockConfig
+	CodeBucketInvalidPlacement
+	CodeBucketInvalidStateObjectLock
 	CodeBucketNotEmpty
+	CodeBucketObjectLockNotEnabled
 	CodeChecksumMismatch
 	CodeChecksumsUnsupported
 	CodeClientDisconnected
@@ -28,10 +36,17 @@ const (
 	CodeCopyRangeInvalidForSize
 	CodeCopySourceDeleteMarker
 	CodeCopySourceTooLarge
+	CodeCreateBucketAWSTagKey
+	CodeCreateBucketAWSTagKeyAnyCase
 	CodeCustomerKeyWithEncryptionMethod
 	CodeDefaultRetentionPeriodNotPositive
 	CodeDefaultRetentionPeriodTooLarge
+	CodeDeleteObjectsAccessDenied
+	CodeDeleteObjectsInternalError
+	CodeDeleteObjectsNoItems
+	CodeDeleteObjectsTooManyItems
 	CodeDirectiveRepeated
+	CodeDuplicateTagKey
 	CodeEmptyDeleteETag
 	CodeEmptyIfMatch
 	CodeEmptyVersionID
@@ -89,7 +104,10 @@ const (
 	CodeInvalidRetainUntilDateHeader
 	CodeInvalidSdkChecksumAlgorithm
 	CodeInvalidStorageClass
+	CodeInvalidTTL
 	CodeInvalidTagDirective
+	CodeInvalidTagKey
+	CodeInvalidTagValue
 	CodeInvalidTaggingHeader
 	CodeInvalidURI
 	CodeInvalidVersionID
@@ -138,9 +156,13 @@ const (
 	CodeNoSuchVersion
 	CodeNoSuchWebsiteConfiguration
 	CodeNotImplemented
+	CodeObjectKeyMissing
+	CodeObjectKeyTooLong
 	CodeObjectLockConfigurationNotFound
 	CodeObjectLockConfigurationPresent
 	CodeObjectLockHeadersRequiredTogether
+	CodeObjectProtected
+	CodeObjectVersionInvalid
 	CodeOperationNotSupported
 	CodeOperationTimedOut
 	CodeOverlappingConfigs
@@ -168,8 +190,16 @@ const (
 	CodeRequestNotReadyYet
 	CodeRequestTimeTooSkewed
 	CodeRetainUntilDateInPast
+	CodeRetentionNotFound
+	CodeSegmentsLimitExceeded
 	CodeServerSideEncryptionNotValidForPart
 	CodeSignatureDoesNotMatch
+	CodeSlowDown
+	CodeStorageLimitExceeded
+	CodeTooManyBucketTags
+	CodeTooManyBuckets
+	CodeTooManyObjectTags
+	CodeTooManyTags
 	CodeUnknownWORMModeDirective
 	CodeUnsignedHeaders
 	CodeUnsupportedECDSAP256SHA256
@@ -184,6 +214,16 @@ var codeToResponse = map[Code]Response{
 	CodeARNNotification: {
 		Code:           "InvalidArgument",
 		Description:    "A specified destination ARN does not exist or is not well-formed. Verify the destination ARN.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeAWSBucketTagKey: {
+		Code:           "InvalidTag",
+		Description:    "System tags cannot be added/updated by requester",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeAWSObjectTagKey: {
+		Code:           "InvalidTag",
+		Description:    "Your TagKey cannot be prefixed with aws:",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
 	CodeAccessControlListNotSupported: {
@@ -236,15 +276,45 @@ var codeToResponse = map[Code]Response{
 		Description:    "400 BadRequest",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
+	CodeBandwidthLimitExceeded: {
+		Code:           "BandwidthLimitExceeded",
+		Description:    "You have reached your project bandwidth limit.",
+		HTTPStatusCode: http.StatusForbidden,
+	},
 	CodeBucketAlreadyExists: {
 		Code:           "BucketAlreadyExists",
 		Description:    "The requested bucket name is not available. The bucket namespace is shared by all users of the system. Please select a different name and try again.",
+		HTTPStatusCode: 409,
+	},
+	CodeBucketConflictingPlacement: {
+		Code:           "InvalidLocationConstraint",
+		Description:    "A location constraint can't be specified because the project has a default placement.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeBucketInvalidObjectLockConfig: {
+		Code:           "InvalidArgument",
+		Description:    "Bucket Object Lock configuration is invalid",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeBucketInvalidPlacement: {
+		Code:           "InvalidLocationConstraint",
+		Description:    "The specified location constraint is not valid.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeBucketInvalidStateObjectLock: {
+		Code:           "InvalidBucketState",
+		Description:    "Object lock requires bucket versioning to be enabled",
 		HTTPStatusCode: 409,
 	},
 	CodeBucketNotEmpty: {
 		Code:           "BucketNotEmpty",
 		Description:    "The bucket you tried to delete is not empty",
 		HTTPStatusCode: 409,
+	},
+	CodeBucketObjectLockNotEnabled: {
+		Code:           "InvalidRequest",
+		Description:    "Bucket is missing Object Lock Configuration",
+		HTTPStatusCode: http.StatusBadRequest,
 	},
 	CodeChecksumMismatch: {
 		Code:           "BadDigest",
@@ -291,6 +361,16 @@ var codeToResponse = map[Code]Response{
 		Description:    "The specified copy source is larger than the maximum allowable size for a copy source: 5368709120",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
+	CodeCreateBucketAWSTagKey: {
+		Code:           "InvalidTag",
+		Description:    "User-defined tag keys can't start with \"aws:\". This prefix is reserved for system tags. Remove \"aws:\" from your tag keys and try again.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeCreateBucketAWSTagKeyAnyCase: {
+		Code:           "InvalidTag",
+		Description:    "Invalid Tag. Tags cannot start with \"aws:\"(case insensitive) unless they are System Tags that start with \"aws:\"(case sensitive)",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
 	CodeCustomerKeyWithEncryptionMethod: {
 		Code:           "InvalidArgument",
 		Description:    "Server Side Encryption with Customer provided key is incompatible with the encryption method specified",
@@ -306,9 +386,34 @@ var codeToResponse = map[Code]Response{
 		Description:    "Default retention period too large.",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
+	CodeDeleteObjectsAccessDenied: {
+		Code:           "AccessDenied",
+		Description:    "Access Denied.",
+		HTTPStatusCode: http.StatusForbidden,
+	},
+	CodeDeleteObjectsInternalError: {
+		Code:           "InternalError",
+		Description:    "An internal error occurred.",
+		HTTPStatusCode: http.StatusInternalServerError,
+	},
+	CodeDeleteObjectsNoItems: {
+		Code:           "MalformedXML",
+		Description:    "The list of objects must contain at least one item.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeDeleteObjectsTooManyItems: {
+		Code:           "MalformedXML",
+		Description:    "The list of objects contains too many items.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
 	CodeDirectiveRepeated: {
 		Code:           "InvalidArgument",
 		Description:    "only one value should be specified",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeDuplicateTagKey: {
+		Code:           "InvalidTag",
+		Description:    "Cannot provide multiple Tags with the same key",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
 	CodeEmptyDeleteETag: {
@@ -596,9 +701,24 @@ var codeToResponse = map[Code]Response{
 		Description:    "The storage class you specified is not valid",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
+	CodeInvalidTTL: {
+		Code:           "InvalidTTL",
+		Description:    "The TTL you have specified is invalid.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
 	CodeInvalidTagDirective: {
 		Code:           "InvalidArgument",
 		Description:    "Unknown tagging directive.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeInvalidTagKey: {
+		Code:           "InvalidTag",
+		Description:    "The TagKey you have provided is invalid",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeInvalidTagValue: {
+		Code:           "InvalidTag",
+		Description:    "The TagValue you have provided is invalid",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
 	CodeInvalidTaggingHeader: {
@@ -841,6 +961,16 @@ var codeToResponse = map[Code]Response{
 		Description:    "A header you provided implies functionality that is not implemented",
 		HTTPStatusCode: http.StatusNotImplemented,
 	},
+	CodeObjectKeyMissing: {
+		Code:           "UserKeyMustBeSpecified",
+		Description:    "An object key was not provided.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeObjectKeyTooLong: {
+		Code:           "KeyTooLongError",
+		Description:    "A provided object key is too long.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
 	CodeObjectLockConfigurationNotFound: {
 		Code:           "ObjectLockConfigurationNotFoundError",
 		Description:    "Object Lock configuration does not exist for this bucket",
@@ -854,6 +984,16 @@ var codeToResponse = map[Code]Response{
 	CodeObjectLockHeadersRequiredTogether: {
 		Code:           "InvalidArgument",
 		Description:    "x-amz-object-lock-retain-until-date and x-amz-object-lock-mode must both be supplied",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeObjectProtected: {
+		Code:           "AccessDenied",
+		Description:    "Access Denied because object protected by object lock",
+		HTTPStatusCode: http.StatusForbidden,
+	},
+	CodeObjectVersionInvalid: {
+		Code:           "InvalidVersion",
+		Description:    "A provided object version ID is invalid.",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
 	CodeOperationNotSupported: {
@@ -991,6 +1131,16 @@ var codeToResponse = map[Code]Response{
 		Description:    "The retain until date must be in the future!",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
+	CodeRetentionNotFound: {
+		Code:           "NoSuchObjectLockConfiguration",
+		Description:    "Object is missing retention configuration",
+		HTTPStatusCode: http.StatusNotFound,
+	},
+	CodeSegmentsLimitExceeded: {
+		Code:           "SegmentsLimitExceeded",
+		Description:    "You have reached your project segment limit.",
+		HTTPStatusCode: http.StatusForbidden,
+	},
 	CodeServerSideEncryptionNotValidForPart: {
 		Code:           "InvalidArgument",
 		Description:    "x-amz-server-side-encryption header is not supported for this operation.",
@@ -1000,6 +1150,36 @@ var codeToResponse = map[Code]Response{
 		Code:           "SignatureDoesNotMatch",
 		Description:    "The request signature we calculated does not match the signature you provided. Check your key and signing method.",
 		HTTPStatusCode: http.StatusForbidden,
+	},
+	CodeSlowDown: {
+		Code:           "SlowDown",
+		Description:    "Please reduce your request rate.",
+		HTTPStatusCode: 429,
+	},
+	CodeStorageLimitExceeded: {
+		Code:           "StorageLimitExceeded",
+		Description:    "You have reached your project storage limit.",
+		HTTPStatusCode: http.StatusForbidden,
+	},
+	CodeTooManyBucketTags: {
+		Code:           "BadRequest",
+		Description:    "Bucket tag count cannot be greater than 50",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeTooManyBuckets: {
+		Code:           "TooManyBuckets",
+		Description:    "You have attempted to create more buckets than allowed.",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeTooManyObjectTags: {
+		Code:           "BadRequest",
+		Description:    "Object tags cannot be greater than 10",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeTooManyTags: {
+		Code:           "BadRequest",
+		Description:    "Tags cannot be more than 50",
+		HTTPStatusCode: http.StatusBadRequest,
 	},
 	CodeUnknownWORMModeDirective: {
 		Code:           "InvalidArgument",

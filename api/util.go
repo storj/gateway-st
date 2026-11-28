@@ -123,28 +123,7 @@ func extractContentMD5(h http.Header) ([]byte, error) {
 	return md5, nil
 }
 
-// tagError is a tag validation error, which is reported with its code and message.
-type tagError struct {
-	code    string
-	message string
-}
-
-func (err tagError) Code() string  { return err.code }
-func (err tagError) Error() string { return err.message }
-
 var (
-	errTooManyObjectTags = tagError{"BadRequest", "Object tags cannot be greater than 10"}
-	errInvalidTagKey     = tagError{"InvalidTag", "The TagKey you have provided is invalid"}
-	errInvalidTagValue   = tagError{"InvalidTag", "The TagValue you have provided is invalid"}
-	errAWSObjectTagKey   = tagError{"InvalidTag", "Your TagKey cannot be prefixed with aws:"}
-	errAWSBucketTagKey   = tagError{"InvalidTag", "System tags cannot be added/updated by requester"}
-
-	errCreateBucketAWSTagKey        = tagError{"InvalidTag", `User-defined tag keys can't start with "aws:". This prefix is reserved for system tags. Remove "aws:" from your tag keys and try again.`}
-	errCreateBucketAWSTagKeyAnyCase = tagError{"InvalidTag", `Invalid Tag. Tags cannot start with "aws:"(case insensitive) unless they are System Tags that start with "aws:"(case sensitive)`}
-	errTooManyBucketTags            = tagError{"BadRequest", "Bucket tag count cannot be greater than 50"}
-	errTooManyTags                  = tagError{"BadRequest", "Tags cannot be more than 50"}
-	errDuplicateTagKey              = tagError{"InvalidTag", "Cannot provide multiple Tags with the same key"}
-
 	// tagCharsRegexp matches the characters that S3 allows in tag keys and values.
 	tagCharsRegexp = regexp.MustCompile(`^[\p{L}\p{Z}\p{N}_.:/=+\-@]*$`)
 )
@@ -179,20 +158,20 @@ func (t createBucketTags) validate() error {
 		key, value := tag.Key[0], tag.Value[0]
 		switch {
 		case key == "" || utf8.RuneCountInString(key) > 128 || !tagCharsRegexp.MatchString(key):
-			return errInvalidTagKey
+			return apierr.CodeInvalidTagKey
 		case utf8.RuneCountInString(value) > 256 || !tagCharsRegexp.MatchString(value):
-			return errInvalidTagValue
+			return apierr.CodeInvalidTagValue
 		case strings.HasPrefix(strings.ToLower(key), "aws:") && !hasAWSPrefix(key):
-			return errCreateBucketAWSTagKeyAnyCase
+			return apierr.CodeCreateBucketAWSTagKeyAnyCase
 		}
 	}
 	for _, tag := range t.Tags {
 		if hasAWSPrefix(tag.Key[0]) {
-			return errCreateBucketAWSTagKey
+			return apierr.CodeCreateBucketAWSTagKey
 		}
 	}
 	if len(t.Tags) > 50 {
-		return errTooManyBucketTags
+		return apierr.CodeTooManyBucketTags
 	}
 	return nil
 }
@@ -221,7 +200,7 @@ func validateTaggingHeader(header string) (string, error) {
 		pairs = append(pairs, pair)
 	}
 	if len(tagMap) > 10 {
-		return "", errTooManyObjectTags
+		return "", apierr.CodeTooManyObjectTags
 	}
 	for key, value := range tagMap {
 		if err := checkTag(key, value); err != nil {
@@ -280,14 +259,14 @@ func parseTaggingXML(r io.Reader, isObject bool) (objectlayer.Tags, error) {
 	}
 	switch {
 	case isObject && len(list) > maxObjectTags:
-		return nil, errTooManyObjectTags
+		return nil, apierr.CodeTooManyObjectTags
 	case !isObject && len(list) > maxBucketTags:
-		return nil, errTooManyTags
+		return nil, apierr.CodeTooManyTags
 	}
 	tags := make(objectlayer.Tags, len(list))
 	for _, t := range list {
 		if _, ok := tags[t.key]; ok {
-			return nil, errDuplicateTagKey
+			return nil, apierr.CodeDuplicateTagKey
 		}
 		tags[t.key] = t.value
 	}
@@ -304,10 +283,10 @@ const (
 // a key or value with an "&".
 func checkTag(key, value string) error {
 	if key == "" || utf8.RuneCountInString(key) > 128 || strings.Contains(key, "&") {
-		return errInvalidTagKey
+		return apierr.CodeInvalidTagKey
 	}
 	if utf8.RuneCountInString(value) > 256 || strings.Contains(value, "&") {
-		return errInvalidTagValue
+		return apierr.CodeInvalidTagValue
 	}
 	return nil
 }
@@ -328,7 +307,7 @@ func parseObjectTags(query string) (objectlayer.Tags, error) {
 		tags[key] = value
 	}
 	if len(tags) > maxObjectTags {
-		return nil, errTooManyObjectTags
+		return nil, apierr.CodeTooManyObjectTags
 	}
 	return tags, nil
 }
@@ -600,15 +579,15 @@ func validateTags(tagMap map[string]string, isObject bool) error {
 	for key, value := range tagMap {
 		if strings.HasPrefix(key, "aws:") {
 			if isObject {
-				return errAWSObjectTagKey
+				return apierr.CodeAWSObjectTagKey
 			}
-			return errAWSBucketTagKey
+			return apierr.CodeAWSBucketTagKey
 		}
 		if !tagCharsRegexp.MatchString(key) {
-			return errInvalidTagKey
+			return apierr.CodeInvalidTagKey
 		}
 		if !tagCharsRegexp.MatchString(value) {
-			return errInvalidTagValue
+			return apierr.CodeInvalidTagValue
 		}
 	}
 	return nil

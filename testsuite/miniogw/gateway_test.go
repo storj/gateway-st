@@ -30,8 +30,10 @@ import (
 	"storj.io/common/testcontext"
 	"storj.io/common/testrand"
 	"storj.io/common/uuid"
+	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/gateway/miniogw"
+	"storj.io/gateway/miniogw/minioobjectlayer"
 	minio "storj.io/minio/cmd"
 	"storj.io/minio/cmd/config/storageclass"
 	xhttp "storj.io/minio/cmd/http"
@@ -78,6 +80,10 @@ var defaultS3CompatibilityConfig = miniogw.S3CompatibilityConfig{
 	DeleteObjectsConcurrency: 100,
 }
 
+// minioErr returns err as minio's handlers get it from minioobjectlayer, which converts miniogw's
+// errors to minio's.
+func minioErr(err error) error { return minioobjectlayer.ToMinioError(err) }
+
 func TestCreateBucketWithCustomPlacement(t *testing.T) {
 	testplanet.Run(t, testplanet.Config{
 		SatelliteCount: 1, StorageNodeCount: 4, UplinkCount: 1,
@@ -120,7 +126,7 @@ func TestCreateBucketWithCustomPlacement(t *testing.T) {
 			Location: "Poland",
 		})
 		// cannot create bucket with custom placement if there is project default.
-		require.ErrorIs(t, err, miniogw.ErrBucketConflictingPlacement)
+		require.ErrorIs(t, err, minioErr(miniogw.ErrBucketConflictingPlacement))
 
 		err = layer.MakeBucketWithLocation(ctx, testBucket, minio.BucketOptions{})
 		require.NoError(t, err)
@@ -153,7 +159,7 @@ func TestCreateBucketWithCustomPlacement(t *testing.T) {
 		err = layer.MakeBucketWithLocation(ctx, testBucketB, minio.BucketOptions{
 			Location: "EU",
 		})
-		require.ErrorIs(t, err, miniogw.ErrBucketInvalidPlacement)
+		require.ErrorIs(t, err, minioErr(miniogw.ErrBucketInvalidPlacement))
 
 		// disable self-serve placement
 		planet.Satellites[0].API.Metainfo.Endpoint.TestSelfServePlacementEnabled(false)
@@ -195,7 +201,7 @@ func TestMakeBucketTooManyBuckets(t *testing.T) {
 
 		require.NoError(t, layer.MakeBucketWithLocation(ctx, testBucket, minio.BucketOptions{}))
 		err = layer.MakeBucketWithLocation(ctx, testBucketB, minio.BucketOptions{})
-		require.ErrorIs(t, err, miniogw.ErrTooManyBuckets)
+		require.ErrorIs(t, err, minioErr(miniogw.ErrTooManyBuckets))
 	})
 }
 
@@ -705,7 +711,7 @@ func TestSetObjectLockConfig(t *testing.T) {
 							},
 						},
 					})
-					require.ErrorIs(t, err, miniogw.ErrBucketInvalidObjectLockConfig)
+					require.ErrorIs(t, err, minioErr(miniogw.ErrBucketInvalidObjectLockConfig))
 				})
 			}
 		})
@@ -715,14 +721,14 @@ func TestSetObjectLockConfig(t *testing.T) {
 			require.NoError(t, layer.MakeBucketWithLocation(ctx, bucketName, minio.BucketOptions{}))
 
 			err := layer.SetObjectLockConfig(ctx, bucketName, lock.NewObjectLockConfig())
-			require.ErrorIs(t, err, miniogw.ErrBucketInvalidStateObjectLock)
+			require.ErrorIs(t, err, minioErr(miniogw.ErrBucketInvalidStateObjectLock))
 
 			// Suspend versioning
 			require.NoError(t, bucket.SetBucketVersioning(ctx, project, bucketName, true))
 			require.NoError(t, bucket.SetBucketVersioning(ctx, project, bucketName, false))
 
 			err = layer.SetObjectLockConfig(ctx, bucketName, lock.NewObjectLockConfig())
-			require.ErrorIs(t, err, miniogw.ErrBucketInvalidStateObjectLock)
+			require.ErrorIs(t, err, minioErr(miniogw.ErrBucketInvalidStateObjectLock))
 		})
 	})
 }
@@ -820,7 +826,7 @@ func TestPutObjectMetadataTooLarge(t *testing.T) {
 		_, err = layer.PutObject(ctx, testBucket, testFile, minio.NewPutObjReader(hashReader), minio.ObjectOptions{
 			UserDefined: map[string]string{"key": strings.Repeat("x", 2048)},
 		})
-		assert.Equal(t, miniogw.ErrMetadataTooLarge, err)
+		assert.Equal(t, minioErr(apierr.CodeMetadataTooLarge), err)
 	})
 }
 
@@ -880,7 +886,7 @@ func TestPutObjectWithObjectLock(t *testing.T) {
 			RetainUntil: time.Now().Add(time.Hour).Truncate(time.Hour).UTC(),
 		}
 
-		expectedErr := miniogw.ErrObjectProtected
+		expectedErr := minioErr(miniogw.ErrObjectProtected)
 
 		for _, testCase := range []struct {
 			name                    string
@@ -1020,14 +1026,14 @@ func TestGetAndSetObjectLegalHold(t *testing.T) {
 		require.NoError(t, err)
 
 		lh, err := layer.GetObjectLegalHold(ctx, invalidBucket, testFile, "")
-		require.ErrorIs(t, err, miniogw.ErrBucketObjectLockNotEnabled)
+		require.ErrorIs(t, err, minioErr(miniogw.ErrBucketObjectLockNotEnabled))
 		require.Nil(t, lh)
 
 		lhRequest := &lock.ObjectLegalHold{
 			Status: lock.LegalHoldOn,
 		}
 		err = layer.SetObjectLegalHold(ctx, invalidBucket, testFile, "", lhRequest)
-		require.ErrorIs(t, miniogw.ErrBucketObjectLockNotEnabled, err)
+		require.ErrorIs(t, minioErr(miniogw.ErrBucketObjectLockNotEnabled), err)
 
 		err = layer.MakeBucketWithLocation(ctx, testBucket, minio.BucketOptions{
 			LockEnabled: true,
@@ -1154,14 +1160,14 @@ func TestSetObjectRetention(t *testing.T) {
 
 			opts := minio.ObjectOptions{Retention: newRetention}
 			err = layer.SetObjectRetention(ctxWithProject, bucketName, objectKey, "", opts)
-			require.ErrorIs(t, err, miniogw.ErrObjectProtected)
+			require.ErrorIs(t, err, minioErr(miniogw.ErrObjectProtected))
 
 			opts.BypassGovernanceRetention = true
 			if mode == storj.GovernanceMode {
 				require.NoError(t, layer.SetObjectRetention(ctxWithProject, bucketName, objectKey, "", opts))
 			} else {
 				err = layer.SetObjectRetention(ctxWithProject, bucketName, objectKey, "", opts)
-				require.ErrorIs(t, err, miniogw.ErrObjectProtected)
+				require.ErrorIs(t, err, minioErr(miniogw.ErrObjectProtected))
 			}
 		})
 
@@ -1200,7 +1206,7 @@ func TestSetObjectRetention(t *testing.T) {
 			}}
 
 			err = layer.SetObjectRetention(ctxWithProject, bucketName, objectKey, "", opts)
-			require.ErrorIs(t, err, miniogw.ErrObjectProtected)
+			require.ErrorIs(t, err, minioErr(miniogw.ErrObjectProtected))
 
 			opts.BypassGovernanceRetention = true
 			require.NoError(t, layer.SetObjectRetention(ctxWithProject, bucketName, objectKey, "", opts))
@@ -1208,11 +1214,11 @@ func TestSetObjectRetention(t *testing.T) {
 			opts.BypassGovernanceRetention = false
 			opts.Retention.Mode = lock.RetGovernance
 			err = layer.SetObjectRetention(ctxWithProject, bucketName, objectKey, "", opts)
-			require.ErrorIs(t, err, miniogw.ErrObjectProtected)
+			require.ErrorIs(t, err, minioErr(miniogw.ErrObjectProtected))
 
 			opts.BypassGovernanceRetention = true
 			err = layer.SetObjectRetention(ctxWithProject, bucketName, objectKey, "", opts)
-			require.ErrorIs(t, err, miniogw.ErrObjectProtected)
+			require.ErrorIs(t, err, minioErr(miniogw.ErrObjectProtected))
 		})
 
 		runRetentionModeTests(t, "Remove active", func(t *testing.T, mode storj.RetentionMode) {
@@ -1227,14 +1233,14 @@ func TestSetObjectRetention(t *testing.T) {
 
 			opts := minio.ObjectOptions{}
 			err = layer.SetObjectRetention(ctxWithProject, bucketName, objectKey, "", opts)
-			require.ErrorIs(t, err, miniogw.ErrObjectProtected)
+			require.ErrorIs(t, err, minioErr(miniogw.ErrObjectProtected))
 
 			opts.BypassGovernanceRetention = true
 			if mode == storj.GovernanceMode {
 				require.NoError(t, layer.SetObjectRetention(ctxWithProject, bucketName, objectKey, "", opts))
 			} else {
 				err = layer.SetObjectRetention(ctxWithProject, bucketName, objectKey, "", opts)
-				require.ErrorIs(t, err, miniogw.ErrObjectProtected)
+				require.ErrorIs(t, err, minioErr(miniogw.ErrObjectProtected))
 			}
 		})
 
@@ -1305,7 +1311,7 @@ func TestSetObjectRetention(t *testing.T) {
 			require.NoError(t, err)
 
 			err = layer.SetObjectRetention(ctxWithProject, bucketName, objectKey, "", objectOpts)
-			require.ErrorIs(t, err, miniogw.ErrBucketObjectLockNotEnabled)
+			require.ErrorIs(t, err, minioErr(miniogw.ErrBucketObjectLockNotEnabled))
 		})
 
 		t.Run("Invalid object state with delete marker", func(t *testing.T) {
@@ -1385,7 +1391,7 @@ func TestGetObjectRetention(t *testing.T) {
 			require.NoError(t, err)
 
 			retention, err := layer.GetObjectRetention(ctx, bucketName, objectKey, "")
-			require.ErrorIs(t, err, miniogw.ErrRetentionNotFound)
+			require.ErrorIs(t, err, minioErr(miniogw.ErrRetentionNotFound))
 			require.Nil(t, retention)
 		})
 
@@ -1408,7 +1414,7 @@ func TestGetObjectRetention(t *testing.T) {
 			require.NoError(t, err)
 
 			retention, err := layer.GetObjectRetention(ctx, bucketName, objectKey, "")
-			require.ErrorIs(t, err, miniogw.ErrBucketObjectLockNotEnabled)
+			require.ErrorIs(t, err, minioErr(miniogw.ErrBucketObjectLockNotEnabled))
 			require.Nil(t, retention)
 		})
 	})
@@ -1944,7 +1950,7 @@ func TestCopyObjectWithObjectLock(t *testing.T) {
 			LegalHold: &legalHoldStatus,
 		})
 		require.Error(t, err)
-		require.ErrorIs(t, err, miniogw.ErrBucketObjectLockNotEnabled)
+		require.ErrorIs(t, err, minioErr(miniogw.ErrBucketObjectLockNotEnabled))
 
 		_, err = project.DeleteBucketWithObjects(ctx, destBucket)
 		require.NoError(t, err)
@@ -2255,7 +2261,7 @@ func TestDeleteObjectWithObjectLock(t *testing.T) {
 
 			opts := minio.ObjectOptions{VersionID: info.VersionID}
 			deleted, err := layer.DeleteObject(ctxWithProject, bucketName, objectKey, opts)
-			require.ErrorIs(t, err, miniogw.ErrObjectProtected)
+			require.ErrorIs(t, err, minioErr(miniogw.ErrObjectProtected))
 			require.Zero(t, deleted)
 
 			opts.BypassGovernanceRetention = true
@@ -2263,7 +2269,7 @@ func TestDeleteObjectWithObjectLock(t *testing.T) {
 			if mode == storj.GovernanceMode {
 				require.NoError(t, err)
 			} else {
-				require.ErrorIs(t, err, miniogw.ErrObjectProtected)
+				require.ErrorIs(t, err, minioErr(miniogw.ErrObjectProtected))
 				require.Zero(t, deleted)
 			}
 		})
@@ -2492,12 +2498,12 @@ func TestDeleteObjects(t *testing.T) {
 				{
 					ObjectName: lockedObj.key,
 					VersionID:  lockedObj.versionID,
-					Error:      miniogw.ErrObjectProtected,
+					Error:      minioErr(miniogw.ErrObjectProtected),
 				},
 				{
 					ObjectName: unauthorizedObj.key,
 					VersionID:  unauthorizedObj.versionID,
-					Error:      miniogw.ErrAccessDenied,
+					Error:      minioErr(miniogw.ErrAccessDenied),
 				},
 			}, deleteErrs)
 		})
@@ -2520,7 +2526,7 @@ func TestDeleteObjects(t *testing.T) {
 			require.Equal(t, []minio.DeleteObjectsError{{
 				ObjectName: obj.key,
 				VersionID:  obj.versionID,
-				Error:      miniogw.ErrObjectProtected,
+				Error:      minioErr(miniogw.ErrObjectProtected),
 			}}, deleteErrs)
 
 			deleted, deleteErrs, err = layer.DeleteObjects(ctxWithProject, testBucket, objsToDelete, minio.ObjectOptions{
@@ -2558,7 +2564,7 @@ func TestDeleteObjects(t *testing.T) {
 			})
 
 			t.Run("No items", func(t *testing.T) {
-				test(t, testBucket, []minio.ObjectToDelete{}, miniogw.ErrDeleteObjectsNoItems)
+				test(t, testBucket, []minio.ObjectToDelete{}, minioErr(miniogw.ErrDeleteObjectsNoItems))
 			})
 
 			t.Run("Too many items", func(t *testing.T) {
@@ -2566,27 +2572,27 @@ func TestDeleteObjects(t *testing.T) {
 				for range metabase.DeleteObjectsMaxItems + 1 {
 					objects = append(objects, object)
 				}
-				test(t, testBucket, objects, miniogw.ErrDeleteObjectsTooManyItems)
+				test(t, testBucket, objects, minioErr(miniogw.ErrDeleteObjectsTooManyItems))
 			})
 
 			t.Run("Missing object key", func(t *testing.T) {
 				test(t, testBucket, []minio.ObjectToDelete{{
 					VersionID: randomVersionID(),
-				}}, miniogw.ErrObjectKeyMissing)
+				}}, minioErr(miniogw.ErrObjectKeyMissing))
 			})
 
 			t.Run("Object key too long", func(t *testing.T) {
 				objectKey := string(testrand.RandAlphaNumeric(sat.Config.Metainfo.MaxEncryptedObjectKeyLength + 1))
 				test(t, testBucket, []minio.ObjectToDelete{{
 					ObjectName: objectKey,
-				}}, miniogw.ErrObjectKeyTooLong)
+				}}, minioErr(miniogw.ErrObjectKeyTooLong))
 			})
 
 			t.Run("Invalid object version", func(t *testing.T) {
 				test(t, testrand.BucketName(), []minio.ObjectToDelete{{
 					ObjectName: testrand.Path(),
 					VersionID:  randomVersionID()[:8],
-				}}, miniogw.ErrObjectVersionInvalid)
+				}}, minioErr(miniogw.ErrObjectVersionInvalid))
 			})
 		})
 	})
@@ -2617,7 +2623,7 @@ func TestDeleteObjectsFallback(t *testing.T) {
 
 		// Check the error when deleting an object with empty name
 		deletedObjects, deleteErrors, err = layer.DeleteObjects(ctx, testBucket, []minio.ObjectToDelete{{ObjectName: ""}}, minio.ObjectOptions{})
-		require.Equal(t, miniogw.ErrObjectKeyMissing, err)
+		require.Equal(t, minioErr(miniogw.ErrObjectKeyMissing), err)
 		assert.Empty(t, deletedObjects)
 		assert.Empty(t, deleteErrors)
 
@@ -2970,10 +2976,10 @@ func TestPutObjectWithOL(t *testing.T) {
 		opts := minio.ObjectOptions{UserDefined: userDefined, Retention: retention}
 
 		_, err := layer.PutObject(ctx, unversionedBucket, testFile, nil, opts)
-		require.ErrorIs(t, err, miniogw.ErrBucketObjectLockNotEnabled)
+		require.ErrorIs(t, err, minioErr(miniogw.ErrBucketObjectLockNotEnabled))
 
 		_, err = layer.PutObject(ctx, versionedBucketWithoutOL, testFile, nil, opts)
-		require.ErrorIs(t, err, miniogw.ErrBucketObjectLockNotEnabled)
+		require.ErrorIs(t, err, minioErr(miniogw.ErrBucketObjectLockNotEnabled))
 
 		_, err = layer.PutObject(ctx, testBucket, testFile, nil, opts)
 		require.NoError(t, err)
@@ -4186,17 +4192,17 @@ func TestObjectTTL(t *testing.T) {
 			{
 				ttl:         "-2h",
 				expectedTTL: time.Time{},
-				expectedErr: miniogw.ErrInvalidTTL,
+				expectedErr: minioErr(miniogw.ErrInvalidTTL),
 			},
 			{
 				ttl:         "now",
 				expectedTTL: time.Time{},
-				expectedErr: miniogw.ErrInvalidTTL,
+				expectedErr: minioErr(miniogw.ErrInvalidTTL),
 			},
 			{
 				ttl:         "+0xc0ffeeµs",
 				expectedTTL: time.Time{},
-				expectedErr: miniogw.ErrInvalidTTL,
+				expectedErr: minioErr(miniogw.ErrInvalidTTL),
 			},
 		} {
 			testObjectTTL(ctx, t, layer, project, bucket, "X-Amz-Meta-Object-Expires", tt.ttl, tt.expectedTTL, tt.expectedErr)
@@ -4351,7 +4357,7 @@ func TestProjectUsageLimit(t *testing.T) {
 		// An extra download should return 'Exceeded Usage Limit' error
 		err = minio.GetObject(ctxWithProject, layer, "testbucket", "test/path1", 0, -1, io.Discard, "", minio.ObjectOptions{})
 		require.Error(t, err)
-		require.ErrorIs(t, err, miniogw.ErrBandwidthLimitExceeded)
+		require.ErrorIs(t, err, minioErr(miniogw.ErrBandwidthLimitExceeded))
 
 		// Simulate new billing cycle (next month)
 		planet.Satellites[0].API.Accounting.ProjectUsage.SetNow(func() time.Time {
@@ -4365,7 +4371,7 @@ func TestProjectUsageLimit(t *testing.T) {
 }
 
 // TestSlowDown tests whether uplink.ErrTooManyRequests error converts to
-// ErrSlowDown correctly.
+// miniogw.ErrSlowDown correctly.
 func TestSlowDown(t *testing.T) {
 	t.Parallel()
 
@@ -4420,7 +4426,7 @@ func TestSlowDown(t *testing.T) {
 
 		bucket := testrand.BucketName()
 		require.NoError(t, layer.MakeBucketWithLocation(ctxWithProject, bucket, minio.BucketOptions{}))
-		require.ErrorIs(t, layer.MakeBucketWithLocation(ctxWithProject, bucket, minio.BucketOptions{}), miniogw.ErrSlowDown)
+		require.ErrorIs(t, layer.MakeBucketWithLocation(ctxWithProject, bucket, minio.BucketOptions{}), minioErr(miniogw.ErrSlowDown))
 	})
 }
 
@@ -4468,7 +4474,7 @@ func TestConditionalWrites(t *testing.T) {
 			require.NoError(t, err)
 
 			_, err = layer.PutObject(ctx, bucket, object, newMinioPutObjReader(t), opts)
-			require.ErrorIs(t, err, miniogw.ErrFailedPrecondition)
+			require.ErrorIs(t, err, minioErr(apierr.CodePreconditionFailed))
 
 			_, err = layer.DeleteObject(ctx, bucket, object, minio.ObjectOptions{})
 			require.NoError(t, err)
@@ -4492,7 +4498,7 @@ func TestConditionalWrites(t *testing.T) {
 			require.NoError(t, err)
 
 			_, err = layer.CopyObject(ctx, bucket, srcObject, bucket, destObject, minio.ObjectInfo{}, minio.ObjectOptions{}, opts)
-			require.ErrorIs(t, err, miniogw.ErrFailedPrecondition)
+			require.ErrorIs(t, err, minioErr(apierr.CodePreconditionFailed))
 
 			_, err = layer.DeleteObject(ctx, bucket, destObject, minio.ObjectOptions{})
 			require.NoError(t, err)
@@ -4503,7 +4509,7 @@ func TestConditionalWrites(t *testing.T) {
 			// Copying an object onto itself only updates its metadata, but the object still exists.
 			srcInfo := minio.ObjectInfo{UserDefined: map[string]string{"key": "value"}}
 			_, err = layer.CopyObject(ctx, bucket, srcObject, bucket, srcObject, srcInfo, minio.ObjectOptions{}, opts)
-			require.ErrorIs(t, err, miniogw.ErrFailedPrecondition)
+			require.ErrorIs(t, err, minioErr(apierr.CodePreconditionFailed))
 
 			info, err := layer.GetObjectInfo(ctx, bucket, srcObject, minio.ObjectOptions{})
 			require.NoError(t, err)
@@ -4532,7 +4538,7 @@ func TestConditionalWrites(t *testing.T) {
 
 			uploadID, completedParts = newUpload()
 			_, err = layer.CompleteMultipartUpload(ctx, bucket, object, uploadID, completedParts, opts)
-			require.ErrorIs(t, err, miniogw.ErrFailedPrecondition)
+			require.ErrorIs(t, err, minioErr(apierr.CodePreconditionFailed))
 
 			_, err = layer.DeleteObject(ctx, bucket, object, minio.ObjectOptions{})
 			require.NoError(t, err)
@@ -4740,6 +4746,6 @@ func TestGetSetBucketVersioning(t *testing.T) {
 
 		require.ErrorIs(t, layer.SetBucketVersioning(ctx, testBucket, &versioning.Versioning{
 			Status: versioning.Suspended,
-		}), miniogw.ErrBucketInvalidStateObjectLock)
+		}), minioErr(miniogw.ErrBucketInvalidStateObjectLock))
 	})
 }

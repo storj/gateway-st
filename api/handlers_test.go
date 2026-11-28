@@ -34,7 +34,6 @@ import (
 	"storj.io/gateway/api"
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/gateway/miniogw"
 )
 
 const (
@@ -206,6 +205,15 @@ func (f *fakeObjectLayer) ListMultipartUploads(ctx context.Context, bucket, pref
 		return objectlayer.ListMultipartsInfo{}, err
 	}
 	return f.listMultipartUploads(ctx, bucket, prefix, keyMarker, uploadIDMarker, delimiter, maxUploads)
+}
+
+// convertError returns err like miniogw.ConvertError does for an incomplete read: an
+// io.ErrUnexpectedEOF is IncompleteBody, with the error as its cause.
+func convertError(err error, bucket, object string) error {
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return objectlayer.IncompleteBody{Bucket: bucket, Object: object, Err: err}
+	}
+	return err
 }
 
 type response struct {
@@ -1660,7 +1668,7 @@ func TestCompleteMultipartUpload(t *testing.T) {
 	}
 
 	t.Run("if-none-match", func(t *testing.T) {
-		failingObjectAPI := &fakeObjectLayer{err: miniogw.ErrFailedPrecondition}
+		failingObjectAPI := &fakeObjectLayer{err: apierr.CodePreconditionFailed}
 		body := []byte(`<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>a</ETag></Part></CompleteMultipartUpload>`)
 		resp := serve(t, failingObjectAPI, http.MethodPost, "/bucket/key?uploadId=upload-id", http.Header{"If-None-Match": {"*"}}, body)
 		require.Equal(t, http.StatusPreconditionFailed, resp.StatusCode, resp.Body)

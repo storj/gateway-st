@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/amwolff/awsig"
+	miniogo "github.com/minio/minio-go/v7"
 
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
@@ -671,12 +672,20 @@ func ToMinioError(err error) error {
 		return minio.OperationTimedOut{}
 	case objectlayer.PreConditionFailed:
 		return minio.PreConditionFailed{}
+	case apierr.Response:
+		// minio's handlers answer minio-go's error response with its code, message and status.
+		return miniogo.ErrorResponse{Code: e.Code, Message: e.Description, StatusCode: e.HTTPStatusCode}
 	case apierr.Code:
 		switch e {
 		case apierr.CodeMalformedXML:
 			return objectlock.ErrMalformedXML
 		case apierr.CodeUnknownWORMModeDirective:
 			return objectlock.ErrUnknownWORMModeDirective
+		}
+		// Codes of the apierr table, such as the tag errors that miniogw returns, are answered
+		// like apierr.Response.
+		if resp, ok := e.ToResponse(); ok {
+			return miniogo.ErrorResponse{Code: resp.Code, Message: resp.Description, StatusCode: resp.HTTPStatusCode}
 		}
 	}
 	return err
