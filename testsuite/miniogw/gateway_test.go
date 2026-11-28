@@ -661,7 +661,7 @@ func TestSetObjectLockConfig(t *testing.T) {
 
 			t.Run("Object Lock not enabled", func(t *testing.T) {
 				err := layer.SetObjectLockConfig(ctx, bucketName, &lock.Config{})
-				require.ErrorIs(t, err, lock.ErrMalformedXML)
+				require.ErrorAs(t, err, new(minio.InvalidArgument))
 			})
 
 			t.Run("Invalid mode", func(t *testing.T) {
@@ -673,7 +673,7 @@ func TestSetObjectLockConfig(t *testing.T) {
 						},
 					},
 				})
-				require.ErrorIs(t, err, lock.ErrMalformedXML)
+				require.ErrorAs(t, err, new(minio.InvalidArgument))
 			})
 
 			var zero int32
@@ -1281,7 +1281,7 @@ func TestSetObjectRetention(t *testing.T) {
 					},
 				},
 			})
-			require.ErrorIs(t, err, lock.ErrUnknownWORMModeDirective)
+			require.ErrorAs(t, err, new(minio.InvalidArgument))
 		})
 
 		objectOpts := minio.ObjectOptions{

@@ -189,7 +189,7 @@ func (layer *gatewayLayer) NewMultipartUpload(ctx context.Context, bucket, objec
 	if opts.Retention != nil {
 		retMode, err := parseRetentionMode(opts.Retention.Mode)
 		if err != nil {
-			return objectlayer.NewMultipartUploadResult{}, err
+			return objectlayer.NewMultipartUploadResult{}, objectlayer.InvalidArgument{Bucket: bucket, Object: object, Err: err}
 		}
 
 		retention.Mode = retMode
@@ -199,7 +199,7 @@ func (layer *gatewayLayer) NewMultipartUpload(ctx context.Context, bucket, objec
 	if opts.LegalHold != nil {
 		legalHold, err = parseLegalHoldStatus(*opts.LegalHold)
 		if err != nil {
-			return objectlayer.NewMultipartUploadResult{}, convertMultipartError(err, bucket, object, "")
+			return objectlayer.NewMultipartUploadResult{}, objectlayer.InvalidArgument{Bucket: bucket, Object: object, Err: err}
 		}
 	}
 

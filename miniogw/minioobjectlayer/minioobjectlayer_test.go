@@ -254,8 +254,6 @@ func TestErrors(t *testing.T) {
 			apierr.Response{Code: "AccessDenied", Description: "Access Denied", HTTPStatusCode: http.StatusForbidden},
 			miniogo.ErrorResponse{Code: "AccessDenied", Message: "Access Denied", StatusCode: http.StatusForbidden},
 		},
-		{apierr.CodeMalformedXML, objectlock.ErrMalformedXML},
-		{apierr.CodeUnknownWORMModeDirective, objectlock.ErrUnknownWORMModeDirective},
 		{
 			apierr.CodeTooManyTags,
 			miniogo.ErrorResponse{Code: "BadRequest", Message: "Tags cannot be more than 50", StatusCode: http.StatusBadRequest},
@@ -322,6 +320,19 @@ func TestNotificationConfig(t *testing.T) {
 	require.Equal(t, &event.ErrInvalidEventName{Name: "s3:ObjectAccessed:Get"}, err)
 	require.Nil(t, fake.events)
 	require.Equal(t, "A specified event is not supported for notifications.", minio.ToAPIError(ctx, err).Description)
+}
+
+// TestObjectLockRuleWithoutRetention checks that a Rule without a DefaultRetention, which minio's
+// parser accepts, is refused before the layer is called, like S3 refuses it.
+func TestObjectLockRuleWithoutRetention(t *testing.T) {
+	ctx := testcontext.New(t)
+
+	config, err := objectlock.ParseObjectLockConfig(strings.NewReader(
+		`<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule></Rule></ObjectLockConfiguration>`))
+	require.NoError(t, err)
+	// fakeLayer doesn't implement SetObjectLockConfig, so calling it panics.
+	err = minioobjectlayer.New(&fakeLayer{}).SetObjectLockConfig(ctx, "bucket", config)
+	require.ErrorIs(t, err, objectlock.ErrMalformedXML)
 }
 
 // TestXMLLikeMinio checks that the api package encodes the configurations that it gets from the

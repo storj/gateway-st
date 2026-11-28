@@ -484,8 +484,9 @@ func (layer *gatewayLayer) SetObjectLockConfig(ctx context.Context, bucketName s
 
 	var uplinkCfg *metaclient.BucketObjectLockConfiguration
 	if config != nil {
+		// The api package's and minio's parsers refuse other values before the layer is called.
 		if config.ObjectLockEnabled != "Enabled" {
-			return apierr.CodeMalformedXML
+			return objectlayer.InvalidArgument{Bucket: bucketName, Err: errs.New("unknown object lock status %q", config.ObjectLockEnabled)}
 		}
 		uplinkCfg = &metaclient.BucketObjectLockConfiguration{
 			Enabled: true,
@@ -493,7 +494,7 @@ func (layer *gatewayLayer) SetObjectLockConfig(ctx context.Context, bucketName s
 		if config.Rule != nil {
 			mode, err := parseRetentionMode(config.Rule.DefaultRetention.Mode)
 			if err != nil {
-				return apierr.CodeMalformedXML
+				return objectlayer.InvalidArgument{Bucket: bucketName, Err: err}
 			}
 
 			uplinkCfg.DefaultRetention = &metaclient.DefaultRetention{
@@ -757,7 +758,7 @@ func (layer *gatewayLayer) PutObject(ctx context.Context, bucket, object string,
 	if opts.Retention != nil {
 		retMode, err := parseRetentionMode(opts.Retention.Mode)
 		if err != nil {
-			return objectlayer.ObjectInfo{}, err
+			return objectlayer.ObjectInfo{}, objectlayer.InvalidArgument{Bucket: bucket, Object: object, Err: err}
 		}
 
 		retention.Mode = retMode
@@ -767,7 +768,7 @@ func (layer *gatewayLayer) PutObject(ctx context.Context, bucket, object string,
 	if opts.LegalHold != nil {
 		legalHold, err = parseLegalHoldStatus(*opts.LegalHold)
 		if err != nil {
-			return objectlayer.ObjectInfo{}, ConvertError(err, bucket, object)
+			return objectlayer.ObjectInfo{}, objectlayer.InvalidArgument{Bucket: bucket, Object: object, Err: err}
 		}
 	}
 
@@ -969,7 +970,11 @@ func (layer *gatewayLayer) CopyObject(ctx context.Context, srcBucket, srcObject,
 		case objectlayer.RetentionGovernance:
 			mode = storj.GovernanceMode
 		default:
-			return objectlayer.ObjectInfo{}, apierr.CodeUnknownWORMModeDirective
+			return objectlayer.ObjectInfo{}, objectlayer.InvalidArgument{
+				Bucket: destBucket,
+				Object: destObject,
+				Err:    errs.New("unknown retention mode %q", destOpts.Retention.Mode),
+			}
 		}
 		retention = metaclient.Retention{
 			Mode:        mode,
@@ -1474,7 +1479,7 @@ func (layer *gatewayLayer) SetObjectLegalHold(ctx context.Context, bucketName, o
 
 	enabled, err := parseLegalHoldStatus(lh.Status)
 	if err != nil {
-		return ConvertError(err, bucketName, object)
+		return objectlayer.InvalidArgument{Bucket: bucketName, Object: object, Err: err}
 	}
 
 	err = versioned.SetObjectLegalHold(ctx, project, bucketName, object, versionID, enabled)
@@ -1530,7 +1535,7 @@ func (layer *gatewayLayer) SetObjectRetention(ctx context.Context, bucketName, o
 	if opts.Retention != nil {
 		retMode, err := parseRetentionMode(opts.Retention.Mode)
 		if err != nil {
-			return err
+			return objectlayer.InvalidArgument{Bucket: bucketName, Object: object, Err: err}
 		}
 
 		retention.Mode = retMode
@@ -1961,6 +1966,8 @@ func checkBucketError(ctx context.Context, project *uplink.Project, bucketName, 
 	return err
 }
 
+// parseRetentionMode returns the retention mode for uplink. The api package's and minio's parsers
+// refuse unknown modes before the layer is called.
 func parseRetentionMode(mode objectlayer.RetentionMode) (storj.RetentionMode, error) {
 	switch {
 	case strings.EqualFold(string(mode), string(objectlayer.RetentionCompliance)):
@@ -1968,7 +1975,7 @@ func parseRetentionMode(mode objectlayer.RetentionMode) (storj.RetentionMode, er
 	case strings.EqualFold(string(mode), string(objectlayer.RetentionGovernance)):
 		return storj.GovernanceMode, nil
 	default:
-		return storj.NoRetention, apierr.CodeUnknownWORMModeDirective
+		return storj.NoRetention, errs.New("unknown retention mode %q", mode)
 	}
 }
 
@@ -1983,9 +1990,11 @@ func toMinioRetentionMode(mode storj.RetentionMode) objectlayer.RetentionMode {
 	}
 }
 
+// parseLegalHoldStatus returns whether status is on. The api package's and minio's parsers refuse
+// unknown statuses before the layer is called.
 func parseLegalHoldStatus(status objectlayer.LegalHoldStatus) (bool, error) {
 	if status != objectlayer.LegalHoldOff && status != objectlayer.LegalHoldOn {
-		return false, apierr.CodeMalformedXML
+		return false, errs.New("unknown legal hold status %q", status)
 	}
 
 	return status == objectlayer.LegalHoldOn, nil

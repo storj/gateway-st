@@ -176,6 +176,11 @@ func (a *adapter) SetObjectLockConfig(ctx context.Context, bucket string, config
 	if config != nil {
 		layerConfig = &objectlayer.ObjectLockConfig{XMLNS: config.XMLNS, ObjectLockEnabled: config.ObjectLockEnabled}
 		if rule := config.Rule; rule != nil {
+			// minio's parser only checks a DefaultRetention that is present, and S3 refuses a Rule
+			// without one.
+			if rule.DefaultRetention.Mode == "" {
+				return objectlock.ErrMalformedXML
+			}
 			layerConfig.Rule = &objectlayer.ObjectLockRule{DefaultRetention: objectlayer.DefaultRetention{
 				Mode:  objectlayer.RetentionMode(rule.DefaultRetention.Mode),
 				Days:  rule.DefaultRetention.Days,
@@ -676,12 +681,6 @@ func ToMinioError(err error) error {
 		// minio's handlers answer minio-go's error response with its code, message and status.
 		return miniogo.ErrorResponse{Code: e.Code, Message: e.Description, StatusCode: e.HTTPStatusCode}
 	case apierr.Code:
-		switch e {
-		case apierr.CodeMalformedXML:
-			return objectlock.ErrMalformedXML
-		case apierr.CodeUnknownWORMModeDirective:
-			return objectlock.ErrUnknownWORMModeDirective
-		}
 		// Codes of the apierr table, such as the tag errors that miniogw returns, are answered
 		// like apierr.Response.
 		if resp, ok := e.ToResponse(); ok {
