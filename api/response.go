@@ -42,7 +42,6 @@ import (
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/cmd/logger"
 )
 
 const (
@@ -206,10 +205,10 @@ func (api *API) writeErrorResponseWithFallback(w http.ResponseWriter, r *http.Re
 	api.writeResponse(w, r, resp.HTTPStatusCode, encodedResp, mimeXML)
 }
 
-// errorResponse returns the response to r for err, or for fallbackErr if err has none, and records
-// its code in r's ReqInfo.
+// errorResponse returns the response to r for err, or for fallbackErr if err has none, and tells
+// RequestInfo its code and err.
 func (api *API) errorResponse(r *http.Request, err, fallbackErr error) (resp apierr.Response) {
-	defer func() { logger.GetReqInfo(r.Context()).SetTags(ErrorCodeTag, resp.Code) }()
+	defer func() { api.requestInfo.Failed(r, resp.Code, err) }()
 
 	// Like minio's handlers, whatever failed when the client went away is reported as that.
 	if errors.Is(r.Context().Err(), context.Canceled) {

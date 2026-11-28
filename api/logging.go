@@ -7,8 +7,6 @@ import (
 	"net/http"
 
 	"go.uber.org/zap"
-
-	"storj.io/minio/cmd/logger"
 )
 
 // WithLogger returns an option for constructing an API with a logger.
@@ -59,13 +57,13 @@ func (log *zapLogger) fields(r *http.Request, errs []error) []zap.Field {
 }
 
 func (log *zapLogger) getCommonFields(r *http.Request) []zap.Field {
-	reqInfo := logger.GetReqInfo(r.Context())
-	if reqInfo == nil {
+	details, ok := logDetailsFrom(r.Context())
+	if !ok {
 		return nil
 	}
-	fields := []zap.Field{zap.String("amz_request_id", reqInfo.RequestID)}
-	if reqInfo.API != "" {
-		fields = append(fields, zap.String("operation", reqInfo.API))
+	fields := []zap.Field{zap.String("amz_request_id", details.id)}
+	if details.operation != "" {
+		fields = append(fields, zap.String("operation", details.operation))
 	}
 	return fields
 }

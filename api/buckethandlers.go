@@ -70,7 +70,7 @@ const (
 
 // CreateBucketHandler is the HTTP handler for the CreateBucket operation, which creates a bucket.
 func (api *API) CreateBucketHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucket := mux.Vars(r)["bucket"]
 
@@ -145,7 +145,7 @@ func (api *API) CreateBucketHandler(w http.ResponseWriter, r *http.Request) {
 // PutBucketAclHandler is the HTTP handler for the PutBucketAcl operation,
 // which sets a bucket's access control list.
 func (api *API) PutBucketAclHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -179,7 +179,7 @@ func (api *API) PutBucketAclHandler(w http.ResponseWriter, r *http.Request) {
 // PutBucketNotificationConfigurationHandler is the HTTP handler for the PutBucketNotificationConfiguration
 // operation, which sets a bucket's notification configuration.
 func (api *API) PutBucketNotificationConfigurationHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -217,7 +217,7 @@ func (api *API) PutBucketNotificationConfigurationHandler(w http.ResponseWriter,
 // PutObjectLockConfigurationHandler is the HTTP handler for the PutObjectLockConfiguration
 // operation, which places an Object Lock configuration on a bucket.
 func (api *API) PutObjectLockConfigurationHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -260,7 +260,7 @@ func (api *API) PutObjectLockConfigurationHandler(w http.ResponseWriter, r *http
 // PutBucketTaggingHandler is the HTTP handler for the PutBucketTagging operation,
 // which places a set of tags on a bucket.
 func (api *API) PutBucketTaggingHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -298,7 +298,7 @@ func (api *API) PutBucketTaggingHandler(w http.ResponseWriter, r *http.Request) 
 // PutBucketVersioningHandler is the HTTP handler for the PutBucketVersioning operation,
 // which sets a bucket's object versioning configuration.
 func (api *API) PutBucketVersioningHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -365,7 +365,7 @@ func (api *API) PutBucketVersioningHandler(w http.ResponseWriter, r *http.Reques
 
 // HeadBucketHandler is the HTTP handler for the HeadBucket operation, which checks if a bucket can be accessed.
 func (api *API) HeadBucketHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -399,7 +399,7 @@ func (api *API) HeadBucketHandler(w http.ResponseWriter, r *http.Request) {
 // This is a dummy handler. It always returns an empty Transfer Acceleration configuration
 // because we do not support placing them on buckets.
 func (api *API) GetBucketAccelerateHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -423,7 +423,7 @@ func (api *API) GetBucketAccelerateHandler(w http.ResponseWriter, r *http.Reques
 // This is a dummy handler. It always returns a default access control list
 // because we do not support placing them on buckets.
 func (api *API) GetBucketAclHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -465,7 +465,7 @@ func (api *API) GetBucketAclHandler(w http.ResponseWriter, r *http.Request) {
 // GetBucketCorsHandler is the HTTP handler for the GetBucketCors operation,
 // which returns a bucket's Cross-Origin Resource Sharing (CORS) configuration, Config.CORS.
 func (api *API) GetBucketCorsHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -496,7 +496,7 @@ func (api *API) GetBucketCorsHandler(w http.ResponseWriter, r *http.Request) {
 // GetBucketWebsiteHandler is the HTTP handler for the GetBucketWebsite operation, which returns a
 // bucket's website configuration. Buckets don't have one.
 func (api *API) GetBucketWebsiteHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -517,7 +517,7 @@ func (api *API) GetBucketWebsiteHandler(w http.ResponseWriter, r *http.Request) 
 // deletes a bucket's website configuration. Buckets don't have one, so it only checks that the
 // bucket exists and answers 204, like S3 for a bucket without one.
 func (api *API) DeleteBucketWebsiteHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -537,7 +537,7 @@ func (api *API) DeleteBucketWebsiteHandler(w http.ResponseWriter, r *http.Reques
 // GetBucketLocationHandler is the HTTP handler for the GetBucketLocation operation,
 // which returns the location that a bucket resides in.
 func (api *API) GetBucketLocationHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -566,7 +566,7 @@ func (api *API) GetBucketLocationHandler(w http.ResponseWriter, r *http.Request)
 //
 // This is a dummy handler. It always returns a logging status without LoggingEnabled.
 func (api *API) GetBucketLoggingHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -587,7 +587,7 @@ func (api *API) GetBucketLoggingHandler(w http.ResponseWriter, r *http.Request) 
 // GetBucketNotificationConfigurationHandler is the HTTP handler for the GetBucketNotificationConfiguration
 // operation, which returns a bucket's notification configuration.
 func (api *API) GetBucketNotificationConfigurationHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -615,7 +615,7 @@ func (api *API) GetBucketNotificationConfigurationHandler(w http.ResponseWriter,
 // GetObjectLockConfigurationHandler is the HTTP handler for the GetObjectLockConfiguration operation,
 // which returns a bucket's Object Lock configuration.
 func (api *API) GetObjectLockConfigurationHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -645,7 +645,7 @@ func (api *API) GetObjectLockConfigurationHandler(w http.ResponseWriter, r *http
 //
 // This is a dummy handler. It always returns a result indicating that a bucket is not public.
 func (api *API) GetBucketPolicyStatusHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -676,7 +676,7 @@ func (api *API) GetBucketPolicyStatusHandler(w http.ResponseWriter, r *http.Requ
 //
 // This is a dummy handler. It always returns an empty Requester Pays configuration.
 func (api *API) GetBucketRequestPaymentHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -697,7 +697,7 @@ func (api *API) GetBucketRequestPaymentHandler(w http.ResponseWriter, r *http.Re
 // GetBucketTaggingHandler is the HTTP handler for the GetBucketTagging operation,
 // which returns the set of tags associated with a bucket.
 func (api *API) GetBucketTaggingHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -724,7 +724,7 @@ func (api *API) GetBucketTaggingHandler(w http.ResponseWriter, r *http.Request) 
 // GetBucketVersioningHandler is the HTTP handler for the GetBucketVersioning operation,
 // which returns a bucket's versioning configuration.
 func (api *API) GetBucketVersioningHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -751,7 +751,7 @@ func (api *API) GetBucketVersioningHandler(w http.ResponseWriter, r *http.Reques
 
 // PostObjectHandler uploads an object to a bucket using an HTML form with a policy document.
 func (api *API) PostObjectHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -962,7 +962,7 @@ func (api *API) PostObjectHandler(w http.ResponseWriter, r *http.Request) {
 // DeleteObjectsHandler is the HTTP handler for the DeleteObject operation, which deletes multiple objects
 // from a bucket.
 func (api *API) DeleteObjectsHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -1174,7 +1174,7 @@ func requestedVersionID(versionID string, requested bool) *string {
 
 // DeleteBucketHandler is the HTTP handler for the DeleteBucket operation, which deletes a bucket.
 func (api *API) DeleteBucketHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 
@@ -1204,7 +1204,7 @@ func (api *API) DeleteBucketHandler(w http.ResponseWriter, r *http.Request) {
 // DeleteBucketTaggingHandler is the HTTP handler for the DeleteBucketTagging operation,
 // which removes the set of tags that have been placed on a bucket.
 func (api *API) DeleteBucketTaggingHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := newContext(r, w)
+	ctx := r.Context()
 
 	bucketName := mux.Vars(r)["bucket"]
 

@@ -41,8 +41,6 @@ import (
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/internal/xhttp"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/cmd"
-	"storj.io/minio/cmd/logger"
 )
 
 // Config contains configuration parameters for an API.
@@ -85,9 +83,10 @@ type AuthData struct {
 
 // API is an S3-compatible HTTP API.
 type API struct {
-	log       Logger
-	objectAPI objectlayer.ObjectLayer
-	verifier  verifier
+	log         Logger
+	requestInfo RequestInfo
+	objectAPI   objectlayer.ObjectLayer
+	verifier    verifier
 
 	config         Config
 	middleware     []mux.MiddlewareFunc
@@ -112,6 +111,9 @@ func New(objectAPI objectlayer.ObjectLayer, credsProvider awsig.CredentialsProvi
 	}
 	if api.log == nil {
 		api.log = nopLogger{}
+	}
+	if api.requestInfo == nil {
+		api.requestInfo = nopRequestInfo{}
 	}
 
 	return api
@@ -199,33 +201,27 @@ func isAnonymous(r *http.Request) bool {
 	return !slices.ContainsFunc([]string{xhttp.AmzAlgorithm, xhttp.AmzCredential, xhttp.AmzSignature, xhttp.AmzAccessKeyID, xhttp.AmzSignatureV2}, r.URL.Query().Has)
 }
 
-// ErrorCodeTag is the key of the tag of the request's ReqInfo that holds the code of its error
-// response, such as NoSuchKey.
-const ErrorCodeTag = "error_code"
-
-// newContext fills in the request's ReqInfo for its operation and returns a context with it.
-// cmd.NewContext would put a new ReqInfo in the context, which middleware outside the API couldn't
-// read.
-func newContext(r *http.Request, w http.ResponseWriter) context.Context {
-	filled := logger.GetReqInfo(cmd.NewContext(r, w, Operation(r)))
-	reqInfo := logger.GetReqInfo(r.Context())
-	reqInfo.RemoteHost = filled.RemoteHost
-	reqInfo.Host = filled.Host
-	reqInfo.UserAgent = filled.UserAgent
-	reqInfo.DeploymentID = filled.DeploymentID
-	reqInfo.RequestID = filled.RequestID
-	reqInfo.API = filled.API
-	reqInfo.BucketName = filled.BucketName
-	reqInfo.ObjectName = filled.ObjectName
-	return logger.SetReqInfo(r.Context(), reqInfo)
-}
-
-// fillReqInfo fills in the request's ReqInfo before WithMiddleware's middleware runs, so that a
-// request it answers, such as one it limits, has its operation, bucket and object too. Handlers fill
-// it in again after unescapeBucket.
-func fillReqInfo(next http.Handler) http.Handler {
+// logRequest tells RequestInfo the request's operation, bucket and object before WithMiddleware's
+// middleware runs, so that a request it answers, such as one it limits, has them too, and adds the
+// operation to the API's own log details.
+func (api *API) logRequest(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(newContext(r, w)))
+		vars := mux.Vars(r)
+		// The bucket of a path-style request and the object are still escaped here. Ones that
+		// aren't validly escaped are refused later, but still reported as they were sent.
+		bucket, err := url.PathUnescape(vars["bucket"])
+		if err != nil {
+			bucket = vars["bucket"]
+		}
+		object, err := url.PathUnescape(vars["object"])
+		if err != nil {
+			object = vars["object"]
+		}
+		operation := Operation(r)
+		api.requestInfo.Routed(r, RequestDetails{Operation: operation, Bucket: bucket, Object: object})
+		details, _ := logDetailsFrom(r.Context())
+		details.operation = operation
+		next.ServeHTTP(w, r.WithContext(withLogDetails(r.Context(), details)))
 	})
 }
 
@@ -240,9 +236,7 @@ func Operation(r *http.Request) string {
 
 // RegisterHandlers registers S3-compatible HTTP handlers on the provided router.
 //
-// Middleware outside the API that puts a ReqInfo from storj.io/minio/cmd/logger in the request's
-// context can read it after the handler returns. The handlers fill it in, with the code of an
-// error response in its ErrorCodeTag tag, and call the object layer with it.
+// The handlers tell the API's RequestInfo, given with WithRequestInfo, about each request.
 func (api *API) RegisterHandlers(router *mux.Router) {
 	// Like S3, ';' is part of a query key or value rather than a separator, but the Queries
 	// matchers split on it, and url.ParseQuery, which awsig and the handlers use, drops pairs that
@@ -269,17 +263,17 @@ func (api *API) RegisterHandlers(router *mux.Router) {
 	router.SkipClean(true)
 	apiRouter.SkipClean(true)
 
-	apiRouter.Use(requestIDMiddleware, api.rejectMalformedQuery, fillReqInfo)
+	apiRouter.Use(api.requestIDMiddleware, api.rejectMalformedQuery, api.logRequest)
 	apiRouter.Use(api.middleware...)
 
 	// Middleware only runs for matched routes, so these handlers set the request ID themselves.
-	router.NotFoundHandler = requestIDMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	router.NotFoundHandler = api.requestIDMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		api.writeErrorResponse(w, r, apierr.CodeOperationNotSupported)
 	}))
 	// TODO: OPTIONS requests (CORS preflight) get MethodNotAllowed. S3 answers them from the
 	// bucket's CORS configuration, with 400 when there's none (ceph's test_cors_presigned_*). In
 	// production, edge's CorsHandler answers them before this router.
-	router.MethodNotAllowedHandler = requestIDMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	router.MethodNotAllowedHandler = api.requestIDMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		api.writeErrorResponse(w, r, apierr.CodeMethodNotAllowed)
 	}))
 
@@ -481,7 +475,7 @@ func (api *API) unescapeBucket(next http.Handler) http.Handler {
 	})
 }
 
-func requestIDMiddleware(next http.Handler) http.Handler {
+func (api *API) requestIDMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var id [8]byte
 		var hostID [32]byte
@@ -490,11 +484,9 @@ func requestIDMiddleware(next http.Handler) http.Handler {
 		requestID := strings.ToUpper(hex.EncodeToString(id[:]))
 		w.Header().Set(xhttp.AmzRequestID, requestID)
 		w.Header().Set(xhttp.AmzID2, base64.StdEncoding.EncodeToString(hostID[:]))
-		// Handlers log with the request, so the request ID must be in its context. A ReqInfo that
-		// middleware outside the API put there is reused, so that it can read what handlers fill in.
-		reqInfo := logger.GetReqInfo(r.Context())
-		reqInfo.RequestID = requestID
-		r = r.WithContext(logger.SetReqInfo(r.Context(), reqInfo))
+		// Handlers log with the request, so the request ID must be in its context.
+		api.requestInfo.Started(r, requestID)
+		r = r.WithContext(withLogDetails(r.Context(), logDetails{id: requestID}))
 		if r.Body != nil && r.Body != http.NoBody {
 			body := &trackedBody{ReadCloser: r.Body, contentLength: r.ContentLength}
 			r.Body = body

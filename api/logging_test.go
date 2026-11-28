@@ -21,7 +21,6 @@ import (
 	"storj.io/gateway/api"
 	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
-	"storj.io/minio/cmd/logger"
 )
 
 func TestErrorLogsRequestID(t *testing.T) {
@@ -78,20 +77,48 @@ func TestClientAbortIsLoggedAtDebug(t *testing.T) {
 	require.ErrorIs(t, logged, context.Canceled)
 }
 
-// TestReqInfoIsShared checks that middleware outside the API can read what the handlers fill in of
-// the request's ReqInfo, which the object layer is called with too, like edge's logging does.
-func TestReqInfoIsShared(t *testing.T) {
-	var layerReqInfo *logger.ReqInfo
+// recordedRequest is what recordingRequestInfo is told about a request.
+type recordedRequest struct {
+	id, operation, bucket, object, errorCode string
+	err                                      error
+	// routed is how many times Routed was called.
+	routed int
+}
+
+type recordedRequestKey struct{}
+
+// recordingRequestInfo records what it's told in the recordedRequest in the request's context.
+type recordingRequestInfo struct{}
+
+func record(r *http.Request) *recordedRequest {
+	return r.Context().Value(recordedRequestKey{}).(*recordedRequest)
+}
+
+func (recordingRequestInfo) Started(r *http.Request, requestID string) {
+	record(r).id = requestID
+}
+
+func (recordingRequestInfo) Routed(r *http.Request, details api.RequestDetails) {
+	rec := record(r)
+	rec.operation, rec.bucket, rec.object = details.Operation, details.Bucket, details.Object
+	rec.routed++
+}
+
+func (recordingRequestInfo) Failed(r *http.Request, errorCode string, err error) {
+	rec := record(r)
+	rec.errorCode, rec.err = errorCode, err
+}
+
+// TestRequestInfo checks that the API tells RequestInfo about each request once.
+func TestRequestInfo(t *testing.T) {
 	objectAPI := &fakeObjectLayer{
 		getBucketLocation: func(ctx context.Context, bucket string) (string, error) {
-			layerReqInfo = logger.GetReqInfo(ctx)
-			layerReqInfo.SetTags("error", "from the layer")
 			return "", objectlayer.BucketNotFound{Bucket: bucket}
 		},
 	}
 	// Middleware that limits PutObject, like edge's concurrency limiter.
 	var s3API *api.API
-	s3API = api.New(objectAPI, testCredentialsProvider{}, api.Config{}, api.WithMiddleware(func(next http.Handler) http.Handler {
+	s3API = api.New(objectAPI, testCredentialsProvider{}, api.Config{}, api.WithRequestInfo(recordingRequestInfo{}), api.WithMiddleware(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if api.Operation(r) == "PutObject" {
 				s3API.WriteErrorResponse(w, r, apierr.Response{Code: "SlowDown", HTTPStatusCode: http.StatusTooManyRequests})
@@ -103,56 +130,70 @@ func TestReqInfoIsShared(t *testing.T) {
 	router := mux.NewRouter()
 	s3API.RegisterHandlers(router)
 
-	serve := func(req *http.Request) (*logger.ReqInfo, *httptest.ResponseRecorder) {
-		reqInfo := &logger.ReqInfo{API: "unknown"}
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req.WithContext(logger.SetReqInfo(req.Context(), reqInfo)))
-		require.Equal(t, rec.Header().Get("X-Amz-Request-Id"), reqInfo.RequestID)
-		return reqInfo, rec
-	}
-	tag := func(reqInfo *logger.ReqInfo, key string) any {
-		for _, kv := range reqInfo.GetTags() {
-			if kv.Key == key {
-				return kv.Val
-			}
-		}
-		return nil
+	serve := func(req *http.Request) (*recordedRequest, *httptest.ResponseRecorder) {
+		rec := &recordedRequest{}
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, req.WithContext(context.WithValue(req.Context(), recordedRequestKey{}, rec)))
+		require.Equal(t, recorder.Header().Get("X-Amz-Request-Id"), rec.id)
+		return rec, recorder
 	}
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bucket?location", nil)
 	signV4(req, nil, time.Now())
-	reqInfo, rec := serve(req)
-	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
-	require.Same(t, reqInfo, layerReqInfo)
-	require.Equal(t, "GetBucketLocation", reqInfo.API)
-	require.Equal(t, "bucket", reqInfo.BucketName)
-	require.Equal(t, "NoSuchBucket", tag(reqInfo, api.ErrorCodeTag))
-	require.Equal(t, "from the layer", tag(reqInfo, "error"))
+	rec, recorder := serve(req)
+	require.Equal(t, http.StatusNotFound, recorder.Code, recorder.Body.String())
+	require.Equal(t, 1, rec.routed)
+	require.Equal(t, "GetBucketLocation", rec.operation)
+	require.Equal(t, "bucket", rec.bucket)
+	require.Equal(t, "NoSuchBucket", rec.errorCode)
+	require.ErrorAs(t, rec.err, new(objectlayer.BucketNotFound))
 
 	// An unsigned request fails before the object layer is called.
-	reqInfo, rec = serve(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bucket/key", nil))
-	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
-	require.Equal(t, "GetObject", reqInfo.API)
-	require.Equal(t, "bucket", reqInfo.BucketName)
-	require.Equal(t, "key", reqInfo.ObjectName)
-	require.Equal(t, "AccessDenied", tag(reqInfo, api.ErrorCodeTag))
+	rec, recorder = serve(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bucket/key", nil))
+	require.Equal(t, http.StatusForbidden, recorder.Code, recorder.Body.String())
+	require.Equal(t, "GetObject", rec.operation)
+	require.Equal(t, "bucket", rec.bucket)
+	require.Equal(t, "key", rec.object)
+	require.Equal(t, "AccessDenied", rec.errorCode)
 
-	// A request that middleware answers is filled in before it runs.
+	// A request that middleware answers is routed before it runs.
 	req = httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/bucket/key", nil)
 	req.Header.Set("Content-Length", "0")
 	signV4(req, nil, time.Now())
-	reqInfo, rec = serve(req)
-	require.Equal(t, http.StatusTooManyRequests, rec.Code, rec.Body.String())
-	require.Equal(t, "PutObject", reqInfo.API)
-	require.Equal(t, "bucket", reqInfo.BucketName)
-	require.Equal(t, "key", reqInfo.ObjectName)
-	require.Equal(t, "SlowDown", tag(reqInfo, api.ErrorCodeTag))
+	rec, recorder = serve(req)
+	require.Equal(t, http.StatusTooManyRequests, recorder.Code, recorder.Body.String())
+	require.Equal(t, "PutObject", rec.operation)
+	require.Equal(t, "key", rec.object)
+	require.Equal(t, "SlowDown", rec.errorCode)
+	require.ErrorIs(t, rec.err, apierr.Response{Code: "SlowDown", HTTPStatusCode: http.StatusTooManyRequests})
+	require.Equal(t, 1, rec.routed)
 
-	// An unrouted request has no operation.
+	// The bucket and object are reported unescaped.
+	rec, recorder = serve(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/b%75cket/a%20key", nil))
+	require.Equal(t, http.StatusForbidden, recorder.Code, recorder.Body.String())
+	require.Equal(t, "bucket", rec.bucket)
+	require.Equal(t, "a key", rec.object)
+	require.Equal(t, 1, rec.routed)
+
+	// A virtual-hosted-style request reports the bucket from the host.
+	vhostAPI := api.New(objectAPI, testCredentialsProvider{}, api.Config{Domains: []string{"example.com"}}, api.WithRequestInfo(recordingRequestInfo{}))
+	vhostRouter := mux.NewRouter()
+	vhostAPI.RegisterHandlers(vhostRouter)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://bucket.example.com/a%20key", nil)
+	rec = &recordedRequest{}
+	recorder = httptest.NewRecorder()
+	vhostRouter.ServeHTTP(recorder, req.WithContext(context.WithValue(req.Context(), recordedRequestKey{}, rec)))
+	require.Equal(t, http.StatusForbidden, recorder.Code, recorder.Body.String())
+	require.Equal(t, "GetObject", rec.operation)
+	require.Equal(t, "bucket", rec.bucket)
+	require.Equal(t, "a key", rec.object)
+	require.Equal(t, 1, rec.routed)
+
+	// An unrouted request isn't routed.
 	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bucket/key?torrent", nil)
 	signV4(req, nil, time.Now())
-	reqInfo, rec = serve(req)
-	require.Equal(t, http.StatusMethodNotAllowed, rec.Code, rec.Body.String())
-	require.Equal(t, "unknown", reqInfo.API)
-	require.Equal(t, "MethodNotAllowed", tag(reqInfo, api.ErrorCodeTag))
+	rec, recorder = serve(req)
+	require.Equal(t, http.StatusMethodNotAllowed, recorder.Code, recorder.Body.String())
+	require.Zero(t, rec.routed)
+	require.Equal(t, "MethodNotAllowed", rec.errorCode)
 }
