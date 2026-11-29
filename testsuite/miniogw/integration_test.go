@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -663,6 +664,30 @@ func requireS3Error(t *testing.T, err error, status int, code string) {
 	require.Error(t, err)
 	require.Equal(t, status, statusCode(err))
 	require.Equal(t, code, errorCode(err))
+}
+
+// httpResponse is a response with its body read, so that no unclosed *http.Response escapes the
+// helper that sent the request.
+type httpResponse struct {
+	status int
+	header http.Header
+	body   []byte
+}
+
+// requireErrorResponse requires a response to be the S3 error code with status.
+func requireErrorResponse(t *testing.T, resp httpResponse, status int, code string) {
+	t.Helper()
+
+	require.Equal(t, status, resp.status, string(resp.body))
+	var s3Err struct{ Code string }
+	require.NoError(t, xml.Unmarshal(resp.body, &s3Err), string(resp.body))
+	require.Equal(t, code, s3Err.Code)
+}
+
+// quotedMD5 returns the ETag of an object with data uploaded in one request.
+func quotedMD5(data []byte) string {
+	sum := md5.Sum(data)
+	return `"` + hex.EncodeToString(sum[:]) + `"`
 }
 
 func randomVersionID() string {

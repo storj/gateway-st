@@ -6,8 +6,6 @@ package miniogw_test
 import (
 	"bytes"
 	"context"
-	"crypto/md5"
-	"encoding/hex"
 	"encoding/xml"
 	"io"
 	"mime/multipart"
@@ -109,11 +107,11 @@ func TestPostObject(t *testing.T) {
 			// The maximum is enforced while reading the file and the minimum after the upload, which
 			// must then be aborted.
 			resp := postObject(ctx, t, form, nil, "clip.jpg", testrand.BytesInt(101))
-			requirePostError(t, resp, http.StatusBadRequest, "EntityTooLarge")
+			requireErrorResponse(t, resp, http.StatusBadRequest, "EntityTooLarge")
 			requireNoObject(t, "sized")
 
 			resp = postObject(ctx, t, form, nil, "clip.jpg", testrand.BytesInt(9))
-			requirePostError(t, resp, http.StatusBadRequest, "EntityTooSmall")
+			requireErrorResponse(t, resp, http.StatusBadRequest, "EntityTooSmall")
 			requireNoObject(t, "sized")
 
 			data := testrand.BytesInt(100)
@@ -130,7 +128,7 @@ func TestPostObject(t *testing.T) {
 			form.Values["X-Amz-Signature"] = string(signature)
 
 			resp := postObject(ctx, t, form, nil, "clip.jpg", testrand.BytesInt(100))
-			requirePostError(t, resp, http.StatusForbidden, "SignatureDoesNotMatch")
+			requireErrorResponse(t, resp, http.StatusForbidden, "SignatureDoesNotMatch")
 			requireNoObject(t, "bad-signature")
 		})
 
@@ -138,7 +136,7 @@ func TestPostObject(t *testing.T) {
 			form := presign(t, "expired", -time.Minute)
 
 			resp := postObject(ctx, t, form, nil, "clip.jpg", testrand.BytesInt(100))
-			requirePostError(t, resp, http.StatusForbidden, "AccessDenied")
+			requireErrorResponse(t, resp, http.StatusForbidden, "AccessDenied")
 			requireNoObject(t, "expired")
 		})
 
@@ -147,7 +145,7 @@ func TestPostObject(t *testing.T) {
 			form.Values["key"] = "other-key"
 
 			resp := postObject(ctx, t, form, nil, "clip.jpg", testrand.BytesInt(100))
-			requirePostError(t, resp, http.StatusForbidden, "AccessDenied")
+			requireErrorResponse(t, resp, http.StatusForbidden, "AccessDenied")
 			requireNoObject(t, "other-key")
 		})
 
@@ -155,7 +153,7 @@ func TestPostObject(t *testing.T) {
 			form := presign(t, "extra-field", time.Hour)
 
 			resp := postObject(ctx, t, form, map[string]string{"x-amz-meta-camera": "front-door"}, "clip.jpg", testrand.BytesInt(100))
-			requirePostError(t, resp, http.StatusForbidden, "AccessDenied")
+			requireErrorResponse(t, resp, http.StatusForbidden, "AccessDenied")
 			requireNoObject(t, "extra-field")
 		})
 	})
@@ -163,7 +161,7 @@ func TestPostObject(t *testing.T) {
 
 // postObject sends a browser POST upload of file, named filename, with the presigned form's fields
 // and fields.
-func postObject(ctx context.Context, t *testing.T, form *s3.PresignedPostRequest, fields map[string]string, filename string, file []byte) postResponse {
+func postObject(ctx context.Context, t *testing.T, form *s3.PresignedPostRequest, fields map[string]string, filename string, file []byte) httpResponse {
 	t.Helper()
 
 	var body bytes.Buffer
@@ -188,29 +186,5 @@ func postObject(ctx context.Context, t *testing.T, form *s3.PresignedPostRequest
 	require.NoError(t, err)
 	respBody, err := io.ReadAll(resp.Body)
 	require.NoError(t, errs.Combine(err, resp.Body.Close()))
-	return postResponse{status: resp.StatusCode, header: resp.Header, body: respBody}
-}
-
-// postResponse is a POST upload's response with its body read, so that no unclosed
-// *http.Response escapes postObject.
-type postResponse struct {
-	status int
-	header http.Header
-	body   []byte
-}
-
-// requirePostError requires a POST upload's response to be the S3 error code with status.
-func requirePostError(t *testing.T, resp postResponse, status int, code string) {
-	t.Helper()
-
-	require.Equal(t, status, resp.status, string(resp.body))
-	var s3Err struct{ Code string }
-	require.NoError(t, xml.Unmarshal(resp.body, &s3Err), string(resp.body))
-	require.Equal(t, code, s3Err.Code)
-}
-
-// quotedMD5 returns the ETag of an object with data uploaded in one request.
-func quotedMD5(data []byte) string {
-	sum := md5.Sum(data)
-	return `"` + hex.EncodeToString(sum[:]) + `"`
+	return httpResponse{status: resp.StatusCode, header: resp.Header, body: respBody}
 }
