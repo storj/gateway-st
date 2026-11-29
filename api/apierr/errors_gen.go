@@ -864,7 +864,7 @@ var codeToResponse = map[Code]Response{
 	},
 	CodeRequestNotReadyYet: {
 		Code:           "AccessDenied",
-		Description:    "Request is not valid yet",
+		Description:    "Request is not yet valid",
 		HTTPStatusCode: http.StatusForbidden,
 	},
 	CodeRequestTimeTooSkewed: {

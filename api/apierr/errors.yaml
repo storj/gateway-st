@@ -730,7 +730,7 @@
 
 - name: RequestNotReadyYet
   code: AccessDenied
-  description: Request is not valid yet
+  description: Request is not yet valid
   http_status: 403
 
 - name: RequestTimeTooSkewed
