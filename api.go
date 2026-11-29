@@ -71,7 +71,7 @@ func (flags GatewayFlags) runAPI(ctx context.Context) (err error) {
 		config.Domains = strings.Split(domains, ",")
 	}
 
-	options := []api.Option{api.WithLogger(api.NewZapLogger(zap.L()))}
+	options := []api.Option{api.WithLogger(api.NewZapLogger(zap.L())), api.WithRequestInfo(requestInfo{})}
 	if flags.Website {
 		options = append(options, api.WithAnonymousReads())
 	}
@@ -82,9 +82,9 @@ func (flags GatewayFlags) runAPI(ctx context.Context) (err error) {
 	info := miniogw.CredentialsInfo{Access: access, PublicProjectID: publicProjectID}
 	server := &http.Server{
 		// miniogw finds the project in the request's context.
-		Handler: corsHandler(allowedOrigins, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Handler: logRequests(zap.L(), corsHandler(allowedOrigins, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			router.ServeHTTP(w, r.WithContext(miniogw.WithCredentials(r.Context(), project, info)))
-		})),
+		}))),
 	}
 	var listenConfig net.ListenConfig
 	listener, err := listenConfig.Listen(ctx, "tcp", flags.Server.Address)
