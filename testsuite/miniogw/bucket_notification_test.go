@@ -204,42 +204,9 @@ func runTestWithEventing(t *testing.T, test func(*testing.T, context.Context, mi
 		StorageNodeCount: 0,
 		UplinkCount:      1,
 		NonParallel:      true, // we control parallelism ourselves
-		Reconfigure: testplanet.Reconfigure{
-			Satellite: func(log *zap.Logger, index int, config *satellite.Config) {
-				config.Console.SatelliteManagedEncryptionEnabled = true
-				config.KeyManagement.KeyInfos = kms.KeyInfos{
-					Values: map[int]kms.KeyInfo{
-						1: {
-							SecretVersion: "secretversion1", SecretChecksum: 12345,
-						},
-					},
-				}
-			},
-			Uplink: func(log *zap.Logger, index int, config *testplanet.UplinkConfig) {
-				config.APIKeyVersion = macaroon.APIKeyVersionEventing
-			},
-		},
+		Reconfigure:      eventingReconfigure,
 	}, func(t *testing.T, ctx *testcontext.Context, planet *testplanet.Planet) {
-		sat := planet.Satellites[0]
-
-		// Create a project with path encryption disabled for bucket eventing
-		userCtx, err := sat.UserContext(ctx, planet.Uplinks[0].Projects[0].Owner.ID)
-		require.NoError(t, err)
-
-		proj, err := sat.API.Console.Service.CreateProject(userCtx, console.UpsertProjectInfo{
-			Name:             "no-path-encryption",
-			ManagePassphrase: true,
-		})
-		require.NoError(t, err)
-
-		// Create API key for the project without path encryption
-		_, apiKey, err := sat.API.Console.Service.CreateAPIKey(userCtx, proj.ID, "test-key", macaroon.APIKeyVersionEventing)
-		require.NoError(t, err)
-
-		access, err := uplink.RequestAccessWithPassphrase(ctx, sat.URL(), apiKey.Serialize(), "")
-		require.NoError(t, err)
-
-		project, err := uplink.OpenProject(ctx, access)
+		project, err := uplink.OpenProject(ctx, eventingAccess(ctx, t, planet))
 		require.NoError(t, err)
 		defer ctx.Check(project.Close)
 
@@ -253,4 +220,43 @@ func runTestWithEventing(t *testing.T, test func(*testing.T, context.Context, mi
 
 		test(t, ctxWithProject, layer, project)
 	})
+}
+
+// eventingReconfigure lets a testplanet's satellite configure bucket notifications.
+var eventingReconfigure = testplanet.Reconfigure{
+	Satellite: func(log *zap.Logger, index int, config *satellite.Config) {
+		config.Console.SatelliteManagedEncryptionEnabled = true
+		config.KeyManagement.KeyInfos = kms.KeyInfos{
+			Values: map[int]kms.KeyInfo{
+				1: {
+					SecretVersion: "secretversion1", SecretChecksum: 12345,
+				},
+			},
+		}
+	},
+	Uplink: func(log *zap.Logger, index int, config *testplanet.UplinkConfig) {
+		config.APIKeyVersion = macaroon.APIKeyVersionEventing
+	},
+}
+
+// eventingAccess returns an access to a new project of planet's uplink without path encryption,
+// which bucket notifications need. The planet needs eventingReconfigure.
+func eventingAccess(ctx *testcontext.Context, t *testing.T, planet *testplanet.Planet) *uplink.Access {
+	sat := planet.Satellites[0]
+
+	userCtx, err := sat.UserContext(ctx, planet.Uplinks[0].Projects[0].Owner.ID)
+	require.NoError(t, err)
+
+	proj, err := sat.API.Console.Service.CreateProject(userCtx, console.UpsertProjectInfo{
+		Name:             "no-path-encryption",
+		ManagePassphrase: true,
+	})
+	require.NoError(t, err)
+
+	_, apiKey, err := sat.API.Console.Service.CreateAPIKey(userCtx, proj.ID, "test-key", macaroon.APIKeyVersionEventing)
+	require.NoError(t, err)
+
+	access, err := uplink.RequestAccessWithPassphrase(ctx, sat.URL(), apiKey.Serialize(), "")
+	require.NoError(t, err)
+	return access
 }
