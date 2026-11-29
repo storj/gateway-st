@@ -310,8 +310,13 @@ func (gw *testGateway) close(t *testing.T) {
 // serve starts a gateway for access and returns its address with the credentials that sign for it.
 func (gw *testGateway) serve(t *testing.T, access *uplink.Access) (address, accessKey, secretKey string) {
 	accessKey, secretKey = base58.Encode(testrand.BytesInt(20)), base58.Encode(testrand.BytesInt(20))
+	return gw.serveWith(t, access, accessKey, secretKey), accessKey, secretKey
+}
+
+// serveWith starts a gateway for access with credentials and returns its address.
+func (gw *testGateway) serveWith(t *testing.T, access *uplink.Access, accessKey, secretKey string) string {
 	if gw.kind == binaryGateway {
-		return gw.serveBinary(t, access, accessKey, secretKey, gw.flags...), accessKey, secretKey
+		return gw.serveBinary(t, access, accessKey, secretKey, gw.flags...)
 	}
 
 	project, err := gw.planet.Uplinks[0].Config.OpenProject(gw.ctx, access)
@@ -337,7 +342,7 @@ func (gw *testGateway) serve(t *testing.T, access *uplink.Access) (address, acce
 	gw.stops = append(gw.stops, func() error {
 		return errors.Join(server.Shutdown(context.Background()), project.Close())
 	})
-	return listener.Addr().String(), accessKey, secretKey
+	return listener.Addr().String()
 }
 
 // serveBinary starts the gateway binary with flags for access and returns its address.
