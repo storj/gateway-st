@@ -105,6 +105,7 @@ const (
 	CodeMissingChecksumForSdkAlgorithm
 	CodeMissingContentLength
 	CodeMissingContentMD5
+	CodeMissingContentSHA256
 	CodeMissingDefaultRetentionPeriod
 	CodeMissingObjectAttributes
 	CodeMissingPOSTPolicy
@@ -655,6 +656,11 @@ var codeToResponse = map[Code]Response{
 	CodeMissingContentMD5: {
 		Code:           "InvalidRequest",
 		Description:    "Missing required header for this request: Content-MD5 OR x-amz-checksum-*",
+		HTTPStatusCode: http.StatusBadRequest,
+	},
+	CodeMissingContentSHA256: {
+		Code:           "InvalidRequest",
+		Description:    "Missing required header for this request: x-amz-content-sha256",
 		HTTPStatusCode: http.StatusBadRequest,
 	},
 	CodeMissingDefaultRetentionPeriod: {

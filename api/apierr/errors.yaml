@@ -463,6 +463,11 @@
   description: The specified method is not allowed against this resource.
   http_status: 405
 
+- name: MissingContentSHA256
+  code: InvalidRequest
+  description: "Missing required header for this request: x-amz-content-sha256"
+  http_status: 400
+
 - name: MissingContentLength
   code: MissingContentLength
   description: You must provide the Content-Length HTTP header.

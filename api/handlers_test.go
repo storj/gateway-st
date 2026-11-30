@@ -2443,3 +2443,38 @@ func TestUnauthenticatedRequestValidation(t *testing.T) {
 		})
 	}
 }
+
+// TestMissingContentSHA256 checks that a SigV4 request without X-Amz-Content-Sha256 gets S3's
+// error, which names the header, even when it also has a header it doesn't sign.
+func TestMissingContentSHA256(t *testing.T) {
+	const missing = "<Code>InvalidRequest</Code><Message>Missing required header for this request: x-amz-content-sha256</Message>"
+	router := newTestRouter(&fakeObjectLayer{})
+
+	for _, tt := range []struct {
+		name   string
+		modify func(r *http.Request)
+		status int
+		want   string
+	}{
+		{"signed but missing", func(r *http.Request) {
+			r.Header.Del("X-Amz-Content-Sha256")
+		}, http.StatusBadRequest, missing},
+		{"missing, with an unsigned x-amz header", func(r *http.Request) {
+			r.Header.Del("X-Amz-Content-Sha256")
+			r.Header.Set("X-Amz-Meta-Foo", "bar")
+		}, http.StatusBadRequest, missing},
+		{"present, with an unsigned x-amz header", func(r *http.Request) {
+			r.Header.Set("X-Amz-Meta-Foo", "bar")
+		}, http.StatusForbidden, "<Code>AccessDenied</Code>"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bucket/key", nil)
+			signV4(req, nil, time.Now())
+			tt.modify(req)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			require.Equal(t, tt.status, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), tt.want)
+		})
+	}
+}

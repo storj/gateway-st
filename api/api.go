@@ -134,6 +134,14 @@ func (v verifier) Verify(r *http.Request, virtualHostedBucket string) (awsig.Ver
 	if errors.Is(err, awsig.ErrAuthorizationHeaderMalformed) && strings.HasPrefix(r.Header.Get(xhttp.Authorization), "AWS ") {
 		return nil, apierr.CodeAuthorizationHeaderMalformedV2
 	}
+	// S3 reports a missing X-Amz-Content-Sha256 before the signed headers and the signature, and
+	// names it. awsig checks the signed headers first and reports both as MissingSecurityHeader.
+	//
+	// TODO: use an awsig error of its own for the missing header once there is one.
+	if errors.Is(err, awsig.ErrMissingSecurityHeader) && strings.HasPrefix(r.Header.Get(xhttp.Authorization), "AWS4-HMAC-SHA256 ") &&
+		len(r.Header.Values(xhttp.AmzContentSha256)) == 0 {
+		return nil, apierr.CodeMissingContentSHA256
+	}
 	return vr, err
 }
 
