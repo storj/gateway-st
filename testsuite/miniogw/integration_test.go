@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -350,16 +351,23 @@ func (gw *testGateway) serveBinary(t *testing.T, access *uplink.Access, accessKe
 	serialized, err := access.Serialize()
 	require.NoError(t, err)
 
-	address := freeAddress(t)
-	client := createS3Client(address, accessKey, secretKey)
+	// freeAddress releases the address before the gateway binds it, so another test can take it in
+	// between. The gateway is started again on another address then.
+	for attempt := 1; ; attempt++ {
+		address := freeAddress(t)
+		client := createS3Client(address, accessKey, secretKey)
 
-	gateway, err := startGateway(t, gw.ctx, client, gw.exe, serialized, address, accessKey, secretKey, flags...)
-	require.NoError(t, err)
-	gw.stops = append(gw.stops, func() error {
-		processgroup.Kill(gateway)
-		return nil
-	})
-	return address
+		gateway, err := startGateway(t, gw.ctx, client, gw.exe, serialized, address, accessKey, secretKey, flags...)
+		if errAddressInUse.Has(err) && attempt < 3 {
+			continue
+		}
+		require.NoError(t, err)
+		gw.stops = append(gw.stops, func() error {
+			processgroup.Kill(gateway)
+			return nil
+		})
+		return address
+	}
 }
 
 // client returns an S3 client of a gateway for the uplink's access to the satellite.
@@ -475,28 +483,39 @@ func startGateway(t *testing.T, ctx *testcontext.Context, client *s3.Client, exe
 	processgroup.Setup(gateway)
 
 	log := zaptest.NewLogger(t)
-	gateway.Stdout = logWriter{log.Named("gateway:stdout")}
-	gateway.Stderr = logWriter{log.Named("gateway:stderr")}
+	var addressInUse atomic.Bool
+	gateway.Stdout = io.MultiWriter(logWriter{log.Named("gateway:stdout")}, addressInUseWriter{&addressInUse})
+	gateway.Stderr = io.MultiWriter(logWriter{log.Named("gateway:stderr")}, addressInUseWriter{&addressInUse})
 
 	err := gateway.Start()
 	if err != nil {
 		return nil, err
 	}
 
-	err = waitToStart(ctx, client, address, 5*time.Second)
+	err = waitToStart(ctx, client, address, 5*time.Second, addressInUse.Load)
 	if err != nil {
-		killErr := gateway.Process.Kill()
-		return nil, errs.Combine(err, killErr)
+		if addressInUse.Load() {
+			err = errAddressInUse.New("%w", err)
+		}
+		return nil, errs.Combine(err, gateway.Process.Kill())
 	}
 
 	return gateway, nil
 }
 
-// waitToStart will monitor starting when we are able to start the process.
-func waitToStart(ctx context.Context, client *s3.Client, address string, maxStartupWait time.Duration) error {
+// waitToStart will monitor starting when we are able to start the process. It stops waiting once
+// failed reports true.
+func waitToStart(ctx context.Context, client *s3.Client, address string, maxStartupWait time.Duration, failed func() bool) error {
 	start := time.Now()
 	for {
-		_, err := client.ListBuckets(ctx, &s3.ListBucketsInput{})
+		if failed() {
+			return fmt.Errorf("%s: the gateway failed to start", address)
+		}
+		// A short timeout, so that a server that took the address and doesn't answer can't stall
+		// the wait.
+		probeCtx, cancel := context.WithTimeout(ctx, time.Second)
+		_, err := client.ListBuckets(probeCtx, &s3.ListBucketsInput{})
+		cancel()
 		if err == nil {
 			return nil
 		}
@@ -508,6 +527,20 @@ func waitToStart(ctx context.Context, client *s3.Client, address string, maxStar
 			return fmt.Errorf("%s did not start in required time %v", address, maxStartupWait)
 		}
 	}
+}
+
+// errAddressInUse is returned by startGateway when the gateway couldn't bind its address.
+var errAddressInUse = errs.Class("address already in use")
+
+// addressInUseWriter records whether the gateway reported that its address is taken, which
+// minio's handlers report on stdout and the api package's server on stderr.
+type addressInUseWriter struct{ seen *atomic.Bool }
+
+func (w addressInUseWriter) Write(p []byte) (n int, err error) {
+	if bytes.Contains(p, []byte("address already in use")) || bytes.Contains(p, []byte("port is already in use")) {
+		w.seen.Store(true)
+	}
+	return len(p), nil
 }
 
 type logWriter struct{ log *zap.Logger }
