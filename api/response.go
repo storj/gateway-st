@@ -976,8 +976,7 @@ func setObjectHeaders(w http.ResponseWriter, objInfo objectlayer.ObjectInfo, ran
 		if slices.ContainsFunc(userMetadataKeyPrefixes, func(prefix string) bool {
 			return strings.HasPrefix(lowerK, strings.ToLower(prefix))
 		}) {
-			// User-defined metadata keys are returned in lowercase, like S3 does. Values that
-			// aren't printable ASCII are RFC 2047 encoded.
+			// User-defined metadata keys are returned in lowercase, like S3 does.
 			h[lowerK] = []string{encodeHeaderValue(v)}
 			continue
 		}
@@ -1051,11 +1050,17 @@ func setResponseHeaderOverrides(w http.ResponseWriter, query url.Values) {
 	}
 }
 
-// encodeHeaderValue RFC 2047 encodes v if it isn't printable ASCII. Unlike mime.QEncoding, it
-// always produces a single encoded word, which clients decode without joining several.
+// encodeHeaderValue RFC 2047 encodes v if it has control characters, which a header value can't
+// carry. Unlike mime.QEncoding, it produces a single encoded word, which clients decode without
+// joining several. Other bytes outside ASCII are sent as they are, like minio's handlers do.
+//
+// TODO: S3 encodes every value that isn't ASCII and decodes encoded words in the metadata it's
+// sent. Encoding without decoding would change stored metadata for clients that never decode,
+// such as rclone, which writes back what it read when it updates an object's modification time.
+// Move to both together, as a change of its own.
 func encodeHeaderValue(v string) string {
 	for i := 0; i < len(v); i++ {
-		if (v[i] < ' ' && v[i] != '\t') || v[i] > '~' {
+		if (v[i] < ' ' && v[i] != '\t') || v[i] == 0x7f {
 			return "=?UTF-8?B?" + base64.StdEncoding.EncodeToString([]byte(v)) + "?="
 		}
 	}

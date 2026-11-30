@@ -1041,7 +1041,8 @@ func TestObjectMetadataHeaders(t *testing.T) {
 			"X-Minio-Internal-Secret": "hidden",
 			"X-Amz-Meta-A":            "1",
 			"X-Amz-Meta-Utf8":         "héllo",
-			"X-Amz-Meta-Long":         strings.Repeat("é", 60),
+			"X-Amz-Meta-Control":      "a\x01b",
+			"X-Amz-Meta-Long":         "\x01" + strings.Repeat("é", 60),
 			"Cache-Control":           "no-cache",
 			"x-amz-object-lock-mode":  "GOVERNANCE",
 			"X-Amz-Storage-Class":     "STANDARD_IA",
@@ -1052,10 +1053,11 @@ func TestObjectMetadataHeaders(t *testing.T) {
 	check := func(t *testing.T, resp response) {
 		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
 		for k, v := range map[string]string{
-			"X-Amz-Meta-A":    "1",
-			"X-Amz-Meta-Utf8": "=?UTF-8?B?aMOpbGxv?=",
+			"X-Amz-Meta-A":       "1",
+			"X-Amz-Meta-Utf8":    "héllo",
+			"X-Amz-Meta-Control": "=?UTF-8?B?YQFi?=",
 			// A long value is a single encoded word.
-			"X-Amz-Meta-Long":         "=?UTF-8?B?" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("é", 60))) + "?=",
+			"X-Amz-Meta-Long":         "=?UTF-8?B?" + base64.StdEncoding.EncodeToString([]byte("\x01"+strings.Repeat("é", 60))) + "?=",
 			"X-Amz-Tagging-Count":     "2",
 			"Cache-Control":           "no-cache",
 			"Expires":                 "Fri, 02 Jan 2026 03:04:05 GMT",
