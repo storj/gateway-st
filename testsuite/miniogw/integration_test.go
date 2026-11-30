@@ -742,7 +742,7 @@ func TestPublicProjectID(t *testing.T) {
 			flags []string
 		}{
 			{name: "minio"},
-			{name: "api", flags: []string{"--experimental-api"}},
+			{name: "api", flags: []string{"--new-api"}},
 		} {
 			for _, combination := range []struct {
 				projectID uuid.UUID

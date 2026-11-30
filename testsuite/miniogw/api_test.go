@@ -20,7 +20,7 @@ import (
 	"storj.io/storj/private/testplanet"
 )
 
-func TestExperimentalAPI(t *testing.T) {
+func TestNewAPI(t *testing.T) {
 	testplanet.Run(t, testplanet.Config{
 		SatelliteCount: 1, StorageNodeCount: 0, UplinkCount: 1,
 	}, func(t *testing.T, ctx *testcontext.Context, planet *testplanet.Planet) {
@@ -28,7 +28,7 @@ func TestExperimentalAPI(t *testing.T) {
 		defer gw.close(t)
 
 		accessKey, secretKey := base58.Encode(testrand.BytesInt(20)), base58.Encode(testrand.BytesInt(20))
-		address := gw.serveBinary(t, planet.Uplinks[0].Access[planet.Satellites[0].ID()], accessKey, secretKey, "--experimental-api")
+		address := gw.serveBinary(t, planet.Uplinks[0].Access[planet.Satellites[0].ID()], accessKey, secretKey, "--new-api")
 		client := createS3Client(address, accessKey, secretKey)
 
 		bucket, key, data := "bucket", "key", testrand.BytesInt(100)
@@ -49,7 +49,7 @@ func TestExperimentalAPI(t *testing.T) {
 		require.Equal(t, http.StatusForbidden, resp.StatusCode)
 
 		websiteKey, websiteSecret := base58.Encode(testrand.BytesInt(20)), base58.Encode(testrand.BytesInt(20))
-		website := gw.serveBinary(t, planet.Uplinks[0].Access[planet.Satellites[0].ID()], websiteKey, websiteSecret, "--experimental-api", "--website")
+		website := gw.serveBinary(t, planet.Uplinks[0].Access[planet.Satellites[0].ID()], websiteKey, websiteSecret, "--new-api", "--website")
 		resp, err = httpGet(ctx, "http://"+website+"/"+bucket+"/"+key)
 		require.NoError(t, err)
 		body, err = io.ReadAll(resp.Body)

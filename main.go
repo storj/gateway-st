@@ -48,7 +48,7 @@ type GatewayFlags struct {
 
 	Website bool `help:"serve content as a static website, letting anyone read and list everything the access can read" default:"false" basic-help:"true"`
 
-	ExperimentalAPI bool `help:"(experimental) serve S3 requests with the api package instead of minio's handlers" default:"false"`
+	NewAPI bool `help:"serve S3 requests with the new api package instead of minio's handlers" default:"false"`
 }
 
 var (
@@ -204,7 +204,7 @@ func checkCfg(ctx context.Context) (err error) {
 
 // Run starts a Minio Gateway given proper config.
 func (flags GatewayFlags) Run(ctx context.Context) (err error) {
-	if flags.ExperimentalAPI {
+	if flags.NewAPI {
 		return flags.runAPI(ctx)
 	}
 
