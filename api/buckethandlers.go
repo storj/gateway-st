@@ -1072,10 +1072,12 @@ func (api *API) DeleteObjectsHandler(w http.ResponseWriter, r *http.Request) {
 				})
 				continue
 			}
-			// Conditional deletes are refused like If-Match on DeleteObject, because the object
-			// layer can't check their conditions.
-			api.writeErrorResponse(w, r, apierr.CodeNotImplemented)
-			return
+			// Like If-Match on DeleteObject, the ETag is let through without being checked, as
+			// minio's handlers do, so that clients sending it keep working.
+			//
+			// TODO: check the ETag atomically once the object layer can (see
+			// rejectUnsupportedConditions). S3 answers the entry with PreconditionFailed for a
+			// stale ETag, NoSuchKey for a missing object and NotImplemented with a VersionId.
 		}
 
 		if loc.hasVersionID {

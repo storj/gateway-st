@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"storj.io/gateway/api"
+	"storj.io/gateway/api/internal/fsobjects"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/minio/cmd"
 	objectlock "storj.io/minio/pkg/bucket/object/lock"
@@ -1424,4 +1425,45 @@ func TestUnsignedCopySource(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestWritesIgnoreIfMatch checks that writes and deletes succeed whatever their If-Match or
+// DeleteObjects ETag, which S3 checks, until the object layer can check them atomically.
+func TestWritesIgnoreIfMatch(t *testing.T) {
+	objectAPI := fsobjects.New(t.TempDir())
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket", nil, nil).StatusCode)
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket/src", nil, []byte("x")).StatusCode)
+	stale := http.Header{"If-Match": {`"other"`}}
+
+	for _, target := range []string{"/bucket/existing", "/bucket/missing"} {
+		if target == "/bucket/existing" {
+			require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, target, nil, []byte("hello world")).StatusCode)
+		}
+		resp := serve(t, objectAPI, http.MethodPut, target, stale, []byte("x"))
+		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+
+		resp = serve(t, objectAPI, http.MethodPut, target, http.Header{"If-Match": {`"other"`}, "X-Amz-Copy-Source": {"/bucket/src"}}, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+
+		resp = serve(t, objectAPI, http.MethodPost, target+"?uploads", nil, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+		uploadID, _, _ := strings.Cut(resp.Body[strings.Index(resp.Body, "<UploadId>")+len("<UploadId>"):], "<")
+		resp = serve(t, objectAPI, http.MethodPut, target+"?partNumber=1&uploadId="+uploadID, nil, []byte("x"))
+		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+		body := fmt.Sprintf("<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>%s</ETag></Part></CompleteMultipartUpload>", resp.Header.Get("ETag"))
+		resp = serve(t, objectAPI, http.MethodPost, target+"?uploadId="+uploadID, stale, []byte(body))
+		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+
+		resp = serve(t, objectAPI, http.MethodDelete, target, stale, nil)
+		require.Equal(t, http.StatusNoContent, resp.StatusCode, resp.Body)
+		require.Equal(t, http.StatusNotFound, serve(t, objectAPI, http.MethodHead, target, nil, nil).StatusCode)
+	}
+
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket/batch", nil, []byte("hello world")).StatusCode)
+	deleteBody := []byte(`<Delete><Object><Key>batch</Key><ETag>"other"</ETag></Object></Delete>`)
+	deleteSum := md5.Sum(deleteBody)
+	resp := serve(t, objectAPI, http.MethodPost, "/bucket?delete", http.Header{"Content-Md5": {base64.StdEncoding.EncodeToString(deleteSum[:])}}, deleteBody)
+	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+	require.Contains(t, resp.Body, "<Deleted><Key>batch</Key></Deleted>")
+	require.Equal(t, http.StatusNotFound, serve(t, objectAPI, http.MethodHead, "/bucket/batch", nil, nil).StatusCode)
 }

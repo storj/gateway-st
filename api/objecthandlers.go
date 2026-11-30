@@ -558,7 +558,7 @@ func (api *API) PutObjectHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if api.rejectUnsupportedConditions(w, r, true) {
+	if api.rejectUnsupportedConditions(w, r, conditionalWrite) {
 		return
 	}
 
@@ -1522,20 +1522,32 @@ func etagMatchesList(etag, list string) bool {
 	return false
 }
 
-// rejectUnsupportedConditions writes an error and returns true if r has an If-Match,
-// x-amz-if-match-size or x-amz-if-match-last-modified-time header, which the object layer can't
-// check atomically because objectlayer.ObjectOptions has no fields for them, so writes and deletes
-// refuse them with NotImplemented rather than ignore them.
+// conditionalRequest is a kind of request that rejectUnsupportedConditions checks the conditions of.
+type conditionalRequest int
+
+const (
+	// conditionalWrite is a PutObject, CopyObject or CompleteMultipartUpload.
+	conditionalWrite conditionalRequest = iota
+	// conditionalDelete is a DeleteObject.
+	conditionalDelete
+)
+
+// rejectUnsupportedConditions writes an error and returns true if r has a condition that S3
+// doesn't support for its kind of request: an If-Modified-Since or If-Unmodified-Since header, even
+// an empty one, an If-Match of * on writes, and an If-None-Match on deletes or together with an
+// If-Match. It also refuses the x-amz-if-match-size and x-amz-if-match-last-modified-time headers,
+// which the object layer can't check because objectlayer.ObjectOptions has no fields for them,
+// repeated If-Match and If-None-Match headers, and an empty If-Match.
 //
-// Like S3, it also refuses an If-Modified-Since or If-Unmodified-Since header, even an empty one,
-// and an If-None-Match header unless allowIfNoneMatch is set. It also refuses repeated If-Match and
-// If-None-Match headers, and an empty If-Match.
+// It accepts any other If-Match without checking it, like minio's handlers, which serve production
+// until the api package replaces them, so that the clients that send it keep working. Reading the
+// object before the write to compare its ETag would report a compare-and-swap that a concurrent
+// write can break.
 //
-// TODO: S3 supports If-Match on PutObject, CopyObject, CompleteMultipartUpload and DeleteObject
-// (ceph's test_put_object_ifmatch_* and test_atomic_conditional_write_1mb). Supporting it needs
-// an IfMatch option in objectlayer.ObjectOptions that miniogw, uplink and the satellite check
-// atomically, like IfNoneMatch.
-func (api *API) rejectUnsupportedConditions(w http.ResponseWriter, r *http.Request, allowIfNoneMatch bool) bool {
+// TODO: check If-Match atomically, with an IfMatch option in objectlayer.ObjectOptions that
+// miniogw, uplink and the satellite check like IfNoneMatch, then enable ceph's conditional write
+// tests that match S3 (test_put_object_ifmatch_* and test_atomic_conditional_write_1mb).
+func (api *API) rejectUnsupportedConditions(w http.ResponseWriter, r *http.Request, kind conditionalRequest) bool {
 	// Like S3, repeated If-Match and If-None-Match lines are refused first.
 	for _, name := range []string{xhttp.IfMatch, xhttp.IfNoneMatch} {
 		if len(r.Header.Values(name)) > 1 {
@@ -1549,18 +1561,18 @@ func (api *API) rejectUnsupportedConditions(w http.ResponseWriter, r *http.Reque
 	}
 
 	hasIfMatch := len(r.Header.Values(xhttp.IfMatch)) > 0
+	ifMatch := strings.TrimSpace(r.Header.Get(xhttp.IfMatch))
 	hasIfNoneMatch := len(r.Header.Values(xhttp.IfNoneMatch)) > 0
-	// S3 also refuses an If-None-Match that is allowed alone together with an If-Match.
-	unsupported := strings.TrimSpace(r.Header.Get(xhttp.IfMatch)) != "" ||
+	unsupported := ifMatch == "*" && kind == conditionalWrite ||
 		r.Header.Get("X-Amz-If-Match-Size") != "" ||
 		r.Header.Get("X-Amz-If-Match-Last-Modified-Time") != "" ||
 		len(r.Header.Values(xhttp.IfModifiedSince)) > 0 ||
 		len(r.Header.Values(xhttp.IfUnmodifiedSince)) > 0 ||
-		hasIfNoneMatch && (!allowIfNoneMatch || hasIfMatch)
+		hasIfNoneMatch && (kind == conditionalDelete || hasIfMatch)
 	switch {
 	case unsupported:
 		api.writeErrorResponse(w, r, apierr.CodeNotImplemented)
-	case hasIfMatch:
+	case hasIfMatch && ifMatch == "":
 		// An empty If-Match, which S3 refuses unless it refuses another condition first.
 		api.writeErrorResponse(w, r, apierr.CodeEmptyIfMatch)
 	default:
@@ -1615,7 +1627,12 @@ func (api *API) DeleteObjectHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if api.rejectUnsupportedConditions(w, r, false) {
+	if api.rejectUnsupportedConditions(w, r, conditionalDelete) {
+		return
+	}
+	// S3 doesn't support If-Match on deletes of a version.
+	if versionID != "" && len(r.Header.Values(xhttp.IfMatch)) > 0 {
+		api.writeErrorResponse(w, r, apierr.CodeNotImplemented)
 		return
 	}
 
@@ -1716,7 +1733,7 @@ func (api *API) CopyObjectHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Like S3, the conditions are checked before the copy source.
-	if api.rejectUnsupportedConditions(w, r, true) {
+	if api.rejectUnsupportedConditions(w, r, conditionalWrite) {
 		return
 	}
 
@@ -2221,7 +2238,7 @@ func (api *API) CompleteMultipartUploadHandler(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	if api.rejectUnsupportedConditions(w, r, true) {
+	if api.rejectUnsupportedConditions(w, r, conditionalWrite) {
 		return
 	}
 

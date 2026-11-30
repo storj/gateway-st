@@ -1944,10 +1944,6 @@ func TestIfMatchOnWritesLikeS3(t *testing.T) {
 			})
 		}
 	}
-
-	// A single If-Match with a value is still not implemented.
-	resp := serve(t, &fakeObjectLayer{}, http.MethodDelete, "/bucket/key", http.Header{"If-Match": {etag}}, nil)
-	require.Equal(t, http.StatusNotImplemented, resp.StatusCode, resp.Body)
 }
 
 func TestGetObjectAttributes(t *testing.T) {
@@ -2093,8 +2089,6 @@ func TestGetObjectAttributesHeadersLikeS3(t *testing.T) {
 }
 
 func TestConditionsNotImplemented(t *testing.T) {
-	deleteBody := []byte(`<Delete><Object><Key>key</Key><ETag>"etag"</ETag></Object></Delete>`)
-	deleteSum := md5.Sum(deleteBody)
 	completeBody := []byte(`<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>a</ETag></Part></CompleteMultipartUpload>`)
 
 	for _, tt := range []struct {
@@ -2102,10 +2096,13 @@ func TestConditionsNotImplemented(t *testing.T) {
 		header               http.Header
 		body                 []byte
 	}{
-		{"PutObject", http.MethodPut, "/bucket/key", http.Header{"If-Match": {`"etag"`}}, []byte("data")},
-		{"CopyObject", http.MethodPut, "/bucket/key", http.Header{"If-Match": {`"etag"`}, "X-Amz-Copy-Source": {"/bucket/src"}}, nil},
-		{"CompleteMultipartUpload", http.MethodPost, "/bucket/key?uploadId=upload-id", http.Header{"If-Match": {`"etag"`}}, completeBody},
-		{"DeleteObject", http.MethodDelete, "/bucket/key", http.Header{"If-Match": {`"etag"`}}, nil},
+		// S3 refuses If-Match * on writes, If-Match with If-None-Match, and If-Match on deletes of a
+		// version.
+		{"PutObject If-Match *", http.MethodPut, "/bucket/key", http.Header{"If-Match": {"*"}}, []byte("data")},
+		{"CopyObject If-Match *", http.MethodPut, "/bucket/key", http.Header{"If-Match": {"*"}, "X-Amz-Copy-Source": {"/bucket/src"}}, nil},
+		{"CompleteMultipartUpload If-Match *", http.MethodPost, "/bucket/key?uploadId=upload-id", http.Header{"If-Match": {"*"}}, completeBody},
+		{"PutObject If-Match and If-None-Match", http.MethodPut, "/bucket/key", http.Header{"If-Match": {`"etag"`}, "If-None-Match": {"*"}}, []byte("data")},
+		{"DeleteObject version If-Match", http.MethodDelete, "/bucket/key?versionId=00000000000000000000000000000001", http.Header{"If-Match": {`"etag"`}}, nil},
 		{"DeleteObject size", http.MethodDelete, "/bucket/key", http.Header{"X-Amz-If-Match-Size": {"5"}}, nil},
 		{"DeleteObject last modified", http.MethodDelete, "/bucket/key", http.Header{"X-Amz-If-Match-Last-Modified-Time": {"Wed, 01 Jan 2025 00:00:00 GMT"}}, nil},
 		// S3 refuses If-Modified-Since and If-Unmodified-Since on every write and delete, and
@@ -2118,7 +2115,6 @@ func TestConditionsNotImplemented(t *testing.T) {
 		{"DeleteObject If-None-Match", http.MethodDelete, "/bucket/key", http.Header{"If-None-Match": {"*"}}, nil},
 		{"DeleteObject If-Modified-Since", http.MethodDelete, "/bucket/key", http.Header{"If-Modified-Since": {"Thu, 01 Jan 1970 00:00:00 GMT"}}, nil},
 		{"DeleteObject If-Unmodified-Since", http.MethodDelete, "/bucket/key", http.Header{"If-Unmodified-Since": {"Thu, 01 Jan 1970 00:00:00 GMT"}}, nil},
-		{"DeleteObjects", http.MethodPost, "/bucket?delete", http.Header{"Content-Md5": {base64.StdEncoding.EncodeToString(deleteSum[:])}}, deleteBody},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			objectAPI := &fakeObjectLayer{}
