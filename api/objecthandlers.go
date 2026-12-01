@@ -31,6 +31,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -1390,7 +1391,7 @@ func (api *API) checkPreconditions(w http.ResponseWriter, r *http.Request, objIn
 		xhttp.IfMatch, xhttp.IfUnmodifiedSince, xhttp.IfNoneMatch, xhttp.IfModifiedSince,
 	) {
 	case http.StatusPreconditionFailed:
-		writeHeaders()
+		// Unlike with 304, S3 sends no ETag or Last-Modified with 412.
 		// If-Unmodified-Since is ignored when If-Match is present.
 		condition := xhttp.IfUnmodifiedSince
 		if len(r.Header.Values(xhttp.IfMatch)) > 0 {
@@ -1431,7 +1432,8 @@ func validModTime(modTime time.Time) bool {
 // object in the order defined by RFC 7232, section 6: If-Unmodified-Since is ignored if If-Match is
 // present, and If-Modified-Since is ignored if If-None-Match is present, even if it's empty. Like S3, If-Modified-Since
 // is also ignored if If-Match is present and satisfied, or if it's in the future, the values of
-// repeated header lines are combined, ETags are compared weakly, and an empty If-Match fails. It
+// repeated header lines are combined, ETags are matched like etagMatchesList, an empty If-Match
+// fails, and dates are parsed like S3 parses them (see parseHTTPDate). It
 // returns http.StatusPreconditionFailed or http.StatusNotModified if the request should not proceed
 // and 0 otherwise. Unparsable dates, and all dates if the object has no valid modification time,
 // are ignored.
@@ -1443,7 +1445,7 @@ func evaluatePreconditions(objInfo objectlayer.ObjectInfo, h http.Header, ifMatc
 		if !etagMatchesList(objInfo.ETag, strings.Join(ifMatchValues, ",")) {
 			return http.StatusPreconditionFailed
 		}
-	} else if t, err := http.ParseTime(h.Get(ifUnmodifiedSince)); err == nil && hasModTime && modifiedSince(objInfo.ModTime, t) {
+	} else if t, ok := parseHTTPDate(h.Get(ifUnmodifiedSince)); ok && hasModTime && modifiedSince(objInfo.ModTime, t) {
 		return http.StatusPreconditionFailed
 	}
 
@@ -1451,7 +1453,7 @@ func evaluatePreconditions(objInfo objectlayer.ObjectInfo, h http.Header, ifMatc
 		if etagMatchesList(objInfo.ETag, strings.Join(ifNoneMatchValues, ",")) {
 			return http.StatusNotModified
 		}
-	} else if t, err := http.ParseTime(h.Get(ifModifiedSince)); err == nil && hasModTime && len(ifMatchValues) == 0 && !t.After(time.Now()) && !modifiedSince(objInfo.ModTime, t) {
+	} else if t, ok := parseHTTPDate(h.Get(ifModifiedSince)); ok && hasModTime && len(ifMatchValues) == 0 && !t.After(time.Now()) && !modifiedSince(objInfo.ModTime, t) {
 		return http.StatusNotModified
 	}
 
@@ -1480,37 +1482,34 @@ func isInvalidRange(err error) bool {
 }
 
 // ifRangeMatches returns whether the If-Range header of a range request matches an object, so that
-// the range is served. A missing header matches. Like S3, only the first of repeated lines is used,
-// and an empty value doesn't match. Like net/http, an ETag must match strongly and a date must
-// equal the modification time to the second.
+// the range is served. A missing header matches. Like S3, the first line decides how the value is
+// read: if it starts with a double quote or W/, the lines are combined and matched like If-Match
+// (see etagMatchesList), and otherwise the first line is parsed as a date, which matches if the
+// object wasn't modified since, rather than only its modification time, unless it's in the future.
+// So an empty value doesn't match.
 func ifRangeMatches(objInfo objectlayer.ObjectInfo, h http.Header) bool {
 	values := h.Values(xhttp.IfRange)
 	if len(values) == 0 {
 		return true
 	}
-	ifRange := values[0]
-	if strings.HasPrefix(ifRange, `"`) {
-		return isETagEqual(objInfo.ETag, ifRange)
+	if strings.HasPrefix(values[0], `"`) || strings.HasPrefix(values[0], "W/") {
+		return etagMatchesList(objInfo.ETag, strings.Join(values, ","))
 	}
-	if strings.HasPrefix(ifRange, "W/") {
-		return false
-	}
-	t, err := http.ParseTime(ifRange)
-	return err == nil && validModTime(objInfo.ModTime) && objInfo.ModTime.Unix() == t.Unix()
+	t, ok := parseHTTPDate(values[0])
+	return ok && validModTime(objInfo.ModTime) && !t.After(time.Now()) && !modifiedSince(objInfo.ModTime, t)
 }
 
-// etagMatchesList returns whether etag matches an If-Match or If-None-Match header value, which is
-// either "*" or a comma-separated list of ETags. Like S3, the comparison is weak: the W/ prefix of
-// weak ETags is ignored.
+// etagMatchesList returns whether etag matches an If-Match, If-None-Match or If-Range header value
+// like S3 matches it: the value is split into tokens at commas, spaces and tabs, and each token into
+// pieces at double quotes, and any piece that is * or the ETag matches. So weak ETags match, and so
+// do W/"*", "*" and junk around quotes, but not W/* or W/etag.
 func etagMatchesList(etag, list string) bool {
-	for candidate := range strings.SplitSeq(list, ",") {
-		candidate = strings.TrimSpace(candidate)
-		if candidate == "*" {
-			return true
-		}
-		candidate = strings.TrimPrefix(candidate, "W/")
-		if isETagEqual(etag, candidate) {
-			return true
+	tokens := strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
+	for _, token := range tokens {
+		for piece := range strings.SplitSeq(token, `"`) {
+			if piece == "*" || isETagEqual(etag, piece) {
+				return true
+			}
 		}
 	}
 	return false
@@ -1581,6 +1580,115 @@ func (api *API) rejectUnsupportedConditions(w http.ResponseWriter, r *http.Reque
 // so modTime is truncated to seconds, like the Last-Modified header, before comparing.
 func modifiedSince(modTime, t time.Time) bool {
 	return modTime.Truncate(time.Second).After(t)
+}
+
+// rxHTTPDate matches the dates of conditional headers in the RFC 1123 and RFC 850 forms that S3
+// parses: a weekday and a comma, a one or two-digit day, a month, and a four-digit year, or a
+// two-digit one after dashes, then the time and a zone. Like S3, the day is followed by a single
+// space or dash, but the other fields may be separated by several spaces.
+var rxHTTPDate = regexp.MustCompile(`^([A-Za-z]+), +(\d{1,2})([ -])([A-Za-z]+)( +|-)(\d{4}|\d{2}) +(\d{2}):(\d{2}):(\d{2}) +(\S+)$`)
+
+// rxASCTimeDate matches the asctime dates that S3 parses: a weekday followed by a single space, a
+// month, a one or two-digit day, the time and a four-digit year, without a zone.
+var rxASCTimeDate = regexp.MustCompile(`^([A-Za-z]+) ([A-Za-z]+) +(\d{1,2}) +(\d{2}):(\d{2}):(\d{2}) +(\d{4})$`)
+
+// parseHTTPDate parses the date of a conditional header like S3, which is more lenient than
+// http.ParseTime: it parses RFC 1123, RFC 850 and asctime dates in any case, with full or
+// abbreviated weekdays and months, a weekday that doesn't match the date, a one-digit day, a
+// four-digit year in RFC 850 dates, several spaces between most fields (see rxHTTPDate and
+// rxASCTimeDate), and the zones that zoneOffset parses. Dates that S3 doesn't parse either, such as
+// ISO 8601 dates, are ignored.
+func parseHTTPDate(value string) (time.Time, bool) {
+	value = strings.TrimSpace(value)
+	var weekday, day, monthName, yearDigits, hour, minute, second, zone string
+	if m := rxASCTimeDate.FindStringSubmatch(value); m != nil {
+		weekday, monthName, day, hour, minute, second, yearDigits, zone = m[1], m[2], m[3], m[4], m[5], m[6], m[7], "GMT"
+	} else if m := rxHTTPDate.FindStringSubmatch(value); m != nil {
+		// Dashes or spaces on both sides of the month, and a two-digit year only after dashes.
+		if (m[3] == "-") != (m[5] == "-") || (len(m[6]) == 2 && m[3] != "-") {
+			return time.Time{}, false
+		}
+		weekday, day, monthName, yearDigits, hour, minute, second, zone = m[1], m[2], m[4], m[6], m[7], m[8], m[9], m[10]
+	} else {
+		return time.Time{}, false
+	}
+
+	if !isDayName(weekday) {
+		return time.Time{}, false
+	}
+	month, ok := monthNamed(monthName)
+	if !ok {
+		return time.Time{}, false
+	}
+	offset, ok := zoneOffset(zone)
+	if !ok {
+		return time.Time{}, false
+	}
+	year := atoi(yearDigits)
+	if len(yearDigits) == 2 {
+		// Like time.Parse.
+		if year >= 69 {
+			year += 1900
+		} else {
+			year += 2000
+		}
+	}
+	return time.Date(year, month, atoi(day), atoi(hour), atoi(minute), atoi(second), 0, time.FixedZone("", offset)), true
+}
+
+// isDayName returns whether name is the full or abbreviated name of a weekday, in any case.
+func isDayName(name string) bool {
+	for day := time.Sunday; day <= time.Saturday; day++ {
+		if strings.EqualFold(name, day.String()) || strings.EqualFold(name, day.String()[:3]) {
+			return true
+		}
+	}
+	return false
+}
+
+// monthNamed returns the month with the full or abbreviated name, in any case.
+func monthNamed(name string) (time.Month, bool) {
+	for month := time.January; month <= time.December; month++ {
+		if strings.EqualFold(name, month.String()) || strings.EqualFold(name, month.String()[:3]) {
+			return month, true
+		}
+	}
+	return 0, false
+}
+
+// zoneOffset returns the offset in seconds of a date's zone, which is GMT, which HTTP dates use
+// (RFC 9110, section 5.6.7), UTC, or numeric like +0000, like those of the dates that awsig parses
+// for the requests' own Date headers. S3 also parses zone names, such as PST and CET, and zones like
+// GMT+01:00, which are ignored here.
+func zoneOffset(zone string) (int, bool) {
+	switch strings.ToUpper(zone) {
+	case "GMT", "UTC":
+		return 0, true
+	}
+	if len(zone) != 5 || (zone[0] != '+' && zone[0] != '-') || !isDigits(zone[1:]) {
+		return 0, false
+	}
+	offset := atoi(zone[1:3])*3600 + atoi(zone[3:])*60
+	if zone[0] == '-' {
+		offset = -offset
+	}
+	return offset, true
+}
+
+// isDigits returns whether s is only ASCII digits.
+func isDigits(s string) bool {
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// atoi returns the number of digits that a pattern matched.
+func atoi(digits string) int {
+	n, _ := strconv.Atoi(digits)
+	return n
 }
 
 // isETagEqual returns whether two ETags are equal, ignoring surrounding double quotes. An empty
@@ -1993,16 +2101,21 @@ func (api *API) checkCopyPreconditions(w http.ResponseWriter, r *http.Request, s
 
 	failed := condition != ""
 	if failed {
+		// Like S3, without the source's ETag and Last-Modified, and naming the condition in S3's
+		// case.
 		setCommonHeaders(w)
-		if validModTime(srcInfo.ModTime) {
-			w.Header().Set(xhttp.LastModified, srcInfo.ModTime.UTC().Format(http.TimeFormat))
-		}
-		if srcInfo.ETag != "" {
-			w.Header()[xhttp.ETag] = []string{`"` + srcInfo.ETag + `"`}
-		}
-		api.writeErrorResponse(w, r, withCondition(apierr.CodePreconditionFailed, condition))
+		api.writeErrorResponse(w, r, withCondition(apierr.CodePreconditionFailed, copySourceConditionNames[condition]))
 	}
 	return failed
+}
+
+// copySourceConditionNames are the names that S3 gives the copy source conditions in the Condition
+// element of a PreconditionFailed error.
+var copySourceConditionNames = map[string]string{
+	xhttp.AmzCopySourceIfMatch:           "x-amz-copy-source-If-Match",
+	xhttp.AmzCopySourceIfUnmodifiedSince: "x-amz-copy-source-If-Unmodified-Since",
+	xhttp.AmzCopySourceIfNoneMatch:       "x-amz-copy-source-If-None-Match",
+	xhttp.AmzCopySourceIfModifiedSince:   "x-amz-copy-source-If-Modified-Since",
 }
 
 // CreateMultipartUploadHandler is the HTTP handler for the CreateMultipartUpload operation,

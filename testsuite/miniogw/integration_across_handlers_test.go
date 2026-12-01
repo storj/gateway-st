@@ -1070,8 +1070,11 @@ func TestAnswersAcrossHandlers(t *testing.T) {
 			}},
 			{name: "GET If-None-Match", request: sameAnswerRequest{path: object(bucket, "meta"), header: http.Header{"If-None-Match": {`"5eb63bbbe01eeed093cb22bb8f5acdc3"`}}}},
 			{name: "GET If-Match mismatch", request: sameAnswerRequest{path: object(bucket, "meta"), header: http.Header{"If-Match": {`"other"`}}}, differs: answerDifferences{
-				// S3 names the condition that failed, in an added element.
+				// S3 names the condition that failed, in an added element, and unlike minio's
+				// handlers, doesn't answer the object's ETag and Last-Modified with the error.
 				"/Error/Condition": {apiGateway: "If-Match"},
+				"Etag":             {binaryGateway: helloETag},
+				"Last-Modified":    {binaryGateway: anyValue},
 			}},
 			{name: "GET If-Modified-Since in the future", request: sameAnswerRequest{path: object(bucket, "meta"), header: http.Header{"If-Modified-Since": {time.Now().Add(time.Hour).UTC().Format(http.TimeFormat)}}}, statuses: map[gatewayKind]int{
 				// S3 ignores a date in the future, so a client with a skewed clock gets the object
@@ -1130,8 +1133,11 @@ func TestAnswersAcrossHandlers(t *testing.T) {
 			}},
 			{name: "GET If-Match and Range", request: sameAnswerRequest{path: object(bucket, "meta"), header: http.Header{"If-Match": {helloETag}, "Range": {"bytes=0-4"}}}},
 			{name: "GET If-Match stale and Range", request: sameAnswerRequest{path: object(bucket, "meta"), header: http.Header{"If-Match": {`"other"`}, "Range": {"bytes=0-4"}}}, differs: answerDifferences{
-				// S3 names the condition that failed, in an added element.
+				// S3 names the condition that failed, in an added element, and unlike minio's
+				// handlers, doesn't answer the object's ETag and Last-Modified with the error.
 				"/Error/Condition": {apiGateway: "If-Match"},
+				"Etag":             {binaryGateway: helloETag},
+				"Last-Modified":    {binaryGateway: anyValue},
 			}},
 			{name: "GET range with checksum mode like aws-sdk-ruby", request: sameAnswerRequest{path: object(bucket, "meta"), header: http.Header{
 				"Range": {"bytes=0-4"}, "If-Match": {helloETag}, "X-Amz-Checksum-Mode": {"ENABLED"},

@@ -207,7 +207,8 @@ func TestIfRangeLikeS3(t *testing.T) {
 		{"matching ETag", []string{`"etag"`}, http.StatusPartialContent, http.StatusRequestedRangeNotSatisfiable},
 		{"empty", []string{""}, http.StatusOK, http.StatusOK},
 		{"quoted empty", []string{`""`}, http.StatusOK, http.StatusOK},
-		// Only the first of repeated lines is used.
+		// The first of repeated lines decides how they are read, and an empty one is an
+		// unparsable date.
 		{"empty then matching ETag", []string{"", `"etag"`}, http.StatusOK, http.StatusOK},
 		{"matching ETag then empty", []string{`"etag"`, ""}, http.StatusPartialContent, http.StatusRequestedRangeNotSatisfiable},
 	} {

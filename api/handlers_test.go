@@ -674,8 +674,8 @@ func TestGetAndHeadObject(t *testing.T) {
 			name:      "if-range weak etag",
 			target:    "/bucket/key",
 			header:    http.Header{"Range": {"bytes=2-4"}, "If-Range": {`W/"etag"`}},
-			expStatus: http.StatusOK,
-			expBody:   "0123456789",
+			expStatus: http.StatusPartialContent,
+			expBody:   "234",
 		},
 		{
 			name:      "if-range date match",
@@ -749,6 +749,8 @@ func TestGetAndHeadObject(t *testing.T) {
 			expStatus: http.StatusPreconditionFailed,
 			expCode:   "PreconditionFailed",
 			expBody:   "<Condition>If-Match</Condition>",
+			// Unlike with 304, S3 sends neither.
+			expHeader: map[string]string{"ETag": "", "Last-Modified": ""},
 		},
 		{
 			name:      "if-match match",
@@ -865,6 +867,158 @@ func TestGetAndHeadObject(t *testing.T) {
 				check(t, resp)
 				require.Empty(t, resp.Body)
 			})
+		})
+	}
+}
+
+// TestConditionalReadsLikeS3 checks the conditional GETs and HEADs that S3 answered differently
+// from net/http: the dates that S3 parses or ignores, how it matches ETags, and If-Range.
+func TestConditionalReadsLikeS3(t *testing.T) {
+	// A Friday.
+	modTime := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	objectAPI := singleObjectLayer(objectlayer.ObjectInfo{Bucket: "bucket", Name: "key", ModTime: modTime, Size: 10, ETag: "etag"}, "0123456789")
+
+	// If-Modified-Since a second after the modification time is 304 if the date is parsed, and
+	// If-Unmodified-Since an hour before it is 412.
+	after, before := modTime.Add(time.Second), modTime.Add(-time.Hour)
+	in := func(t time.Time, hours int) time.Time { return t.In(time.FixedZone("", hours*3600)) }
+
+	for _, tt := range []struct {
+		name   string
+		format func(time.Time) string
+		parsed bool
+	}{
+		{"RFC 1123", func(t time.Time) string { return t.Format(http.TimeFormat) }, true},
+		{"numeric zone", func(t time.Time) string { return t.Format("Mon, 02 Jan 2006 15:04:05 -0700") }, true},
+		{"numeric zone +1300", func(t time.Time) string { return in(t, 13).Format("Mon, 02 Jan 2006 15:04:05 -0700") }, true},
+		{"UTC", func(t time.Time) string { return t.Format("Mon, 02 Jan 2006 15:04:05 UTC") }, true},
+
+		// S3 parses zone names and zones like GMT+01:00, which are ignored instead, like awsig
+		// ignores them in the requests' own Date headers.
+		{"PST", func(t time.Time) string { return in(t, -8).Format("Mon, 02 Jan 2006 15:04:05 PST") }, false},
+		{"CET", func(t time.Time) string { return in(t, 1).Format("Mon, 02 Jan 2006 15:04:05 CET") }, false},
+		{"GMT+01:00", func(t time.Time) string { return in(t, 1).Format("Mon, 02 Jan 2006 15:04:05 GMT-07:00") }, false},
+
+		{"lowercase", func(t time.Time) string { return strings.ToLower(t.Format(http.TimeFormat)) }, true},
+		{"full weekday and month", func(t time.Time) string { return t.Format("Monday, 02 January 2006 15:04:05 GMT") }, true},
+		{"wrong weekday", func(t time.Time) string { return "Wed" + t.Format(", 02 Jan 2006 15:04:05 GMT") }, true},
+		{"one-digit day", func(t time.Time) string { return t.Format("Mon, 2 Jan 2006 15:04:05 GMT") }, true},
+		{"RFC 850", func(t time.Time) string { return t.Format(time.RFC850) }, true},
+		{"RFC 850 four-digit year", func(t time.Time) string { return t.Format("Monday, 02-Jan-2006 15:04:05 GMT") }, true},
+		{"ISO 8601", func(t time.Time) string { return t.Format("2006-01-02T15:04:05Z") }, false},
+		{"no weekday", func(t time.Time) string { return t.Format("02 Jan 2006 15:04:05 GMT") }, false},
+		{"two-digit year", func(t time.Time) string { return t.Format("Mon, 02 Jan 06 15:04:05 GMT") }, false},
+		{"fractional seconds", func(t time.Time) string { return t.Format("Mon, 02 Jan 2006 15:04:05.000 GMT") }, false},
+		{"zone Z", func(t time.Time) string { return t.Format("Mon, 02 Jan 2006 15:04:05 Z") }, false},
+		{"zone UT", func(t time.Time) string { return t.Format("Mon, 02 Jan 2006 15:04:05 UT") }, false},
+		{"zone +01:00", func(t time.Time) string { return in(t, 1).Format("Mon, 02 Jan 2006 15:04:05 -07:00") }, false},
+		{"no zone", func(t time.Time) string { return t.Format("Mon, 02 Jan 2006 15:04:05") }, false},
+
+		// S3 accepts several spaces between most fields, but not after the day, or after an asctime
+		// weekday.
+		{"two spaces after comma", func(t time.Time) string { return t.Format("Mon,  02 Jan 2006 15:04:05 GMT") }, true},
+		{"one-digit day, two spaces after comma", func(t time.Time) string { return t.Format("Mon,  2 Jan 2006 15:04:05 GMT") }, true},
+		{"two spaces after month", func(t time.Time) string { return t.Format("Mon, 02 Jan  2006 15:04:05 GMT") }, true},
+		{"spaces everywhere but after day", func(t time.Time) string { return t.Format("Mon,   02 Jan  2006  15:04:05   GMT") }, true},
+		{"two spaces before numeric zone", func(t time.Time) string { return t.Format("Mon, 02 Jan 2006 15:04:05  -0700") }, true},
+		{"RFC 850, spaces", func(t time.Time) string { return t.Format("Monday,  02-Jan-06  15:04:05  GMT") }, true},
+		{"two spaces after day", func(t time.Time) string { return t.Format("Mon, 02  Jan 2006 15:04:05 GMT") }, false},
+		{"no space after comma", func(t time.Time) string { return t.Format("Mon,02 Jan 2006 15:04:05 GMT") }, false},
+		{"tab after comma", func(t time.Time) string { return t.Format("Mon,\t02 Jan 2006 15:04:05 GMT") }, false},
+		{"space and dash around month", func(t time.Time) string { return t.Format("Mon, 02 Jan-2006 15:04:05 GMT") }, false},
+		{"dashes, four-digit year", func(t time.Time) string { return t.Format("Mon, 02-Jan-2006 15:04:05 GMT") }, true},
+
+		{"asctime", func(t time.Time) string { return t.Format(time.ANSIC) }, true},
+		{"asctime, zero-padded day", func(t time.Time) string { return t.Format("Mon Jan 02 15:04:05 2006") }, true},
+		{"asctime, full names", func(t time.Time) string { return t.Format("Monday January _2 15:04:05 2006") }, true},
+		{"asctime, lowercase", func(t time.Time) string { return strings.ToLower(t.Format(time.ANSIC)) }, true},
+		{"asctime, spaces after month, day and time", func(t time.Time) string { return t.Format("Mon Jan  02  15:04:05  2006") }, true},
+		{"asctime, two spaces after weekday", func(t time.Time) string { return t.Format("Mon  Jan _2 15:04:05 2006") }, false},
+		{"asctime, zone", func(t time.Time) string { return t.Format("Mon Jan _2 15:04:05 2006 GMT") }, false},
+		{"asctime, fractional seconds", func(t time.Time) string { return t.Format("Mon Jan _2 15:04:05.000 2006") }, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				ims := serve(t, objectAPI, method, "/bucket/key", http.Header{"If-Modified-Since": {tt.format(after)}}, nil)
+				ius := serve(t, objectAPI, method, "/bucket/key", http.Header{"If-Unmodified-Since": {tt.format(before)}}, nil)
+				if tt.parsed {
+					require.Equal(t, http.StatusNotModified, ims.StatusCode, method+" "+tt.format(after))
+					require.Equal(t, http.StatusPreconditionFailed, ius.StatusCode, method+" "+tt.format(before))
+				} else {
+					require.Equal(t, http.StatusOK, ims.StatusCode, method+" "+tt.format(after))
+					require.Equal(t, http.StatusOK, ius.StatusCode, method+" "+tt.format(before))
+				}
+			}
+		})
+	}
+
+	for _, tt := range []struct {
+		name      string
+		header    http.Header
+		expStatus int
+	}{
+		{"If-Match quoted *", http.Header{"If-Match": {`"*"`}}, http.StatusOK},
+		{"If-Match W/*", http.Header{"If-Match": {"W/*"}}, http.StatusPreconditionFailed},
+		{"If-None-Match quoted *", http.Header{"If-None-Match": {`"*"`}}, http.StatusNotModified},
+		{"If-None-Match other, quoted *", http.Header{"If-None-Match": {`"other", "*"`}}, http.StatusNotModified},
+
+		// S3 splits the value at commas and whitespace, and then at double quotes, and matches any
+		// piece that is * or the ETag.
+		{"If-Match W/ quoted *", http.Header{"If-Match": {`W/"*"`}}, http.StatusOK},
+		{"If-Match lowercase w/", http.Header{"If-Match": {`w/"etag"`}}, http.StatusOK},
+		{"If-Match W/ space", http.Header{"If-Match": {`W/ "etag"`}}, http.StatusOK},
+		{"If-Match space separated", http.Header{"If-Match": {`"other" "etag"`}}, http.StatusOK},
+		{"If-Match tab separated", http.Header{"If-Match": {"*\t\"other\""}}, http.StatusOK},
+		{"If-Match * space *", http.Header{"If-Match": {"* *"}}, http.StatusOK},
+		{"If-Match semicolon separated", http.Header{"If-Match": {`"other";"etag"`}}, http.StatusOK},
+		{"If-Match junk around quotes", http.Header{"If-Match": {`abc"etag"def`}}, http.StatusOK},
+		{"If-Match unterminated", http.Header{"If-Match": {`"etag`}}, http.StatusOK},
+		{"If-Match unquoted", http.Header{"If-Match": {"etag"}}, http.StatusOK},
+		{"If-Match * then quoted", http.Header{"If-Match": {`*"other"`}}, http.StatusOK},
+		{"If-Match embedded", http.Header{"If-Match": {`"xxetagyy"`}}, http.StatusPreconditionFailed},
+		{"If-Match W/ unquoted", http.Header{"If-Match": {"W/etag"}}, http.StatusPreconditionFailed},
+		{"If-Match * semicolon", http.Header{"If-Match": {"*;"}}, http.StatusPreconditionFailed},
+		{"If-Match **", http.Header{"If-Match": {"**"}}, http.StatusPreconditionFailed},
+		{"If-Match quoted *x", http.Header{"If-Match": {`"*x"`}}, http.StatusPreconditionFailed},
+		{"If-Match upper", http.Header{"If-Match": {`"ETAG"`}}, http.StatusPreconditionFailed},
+		{"If-None-Match W/ quoted *", http.Header{"If-None-Match": {`W/"*"`}}, http.StatusNotModified},
+		{"If-None-Match embedded", http.Header{"If-None-Match": {`"xxetagyy"`}}, http.StatusOK},
+
+		{"If-Range after", http.Header{"Range": {"bytes=0-0"}, "If-Range": {after.Format(http.TimeFormat)}}, http.StatusPartialContent},
+		{"If-Range after, numeric zone", http.Header{"Range": {"bytes=0-0"}, "If-Range": {after.Format("Mon, 02 Jan 2006 15:04:05 -0700")}}, http.StatusPartialContent},
+		{"If-Range before", http.Header{"Range": {"bytes=0-0"}, "If-Range": {modTime.Add(-time.Second).Format(http.TimeFormat)}}, http.StatusOK},
+		{"If-Range in the future", http.Header{"Range": {"bytes=0-0"}, "If-Range": {time.Now().Add(time.Hour).UTC().Format(http.TimeFormat)}}, http.StatusOK},
+		{"If-Range quoted *", http.Header{"Range": {"bytes=0-0"}, "If-Range": {`"*"`}}, http.StatusPartialContent},
+		{"If-Range *", http.Header{"Range": {"bytes=0-0"}, "If-Range": {"*"}}, http.StatusOK},
+
+		// A value that starts with a double quote or W/ is matched like If-Match, and any other
+		// value is parsed as a date.
+		{"If-Range weak", http.Header{"Range": {"bytes=0-0"}, "If-Range": {`W/"etag"`}}, http.StatusPartialContent},
+		{"If-Range W/ quoted *", http.Header{"Range": {"bytes=0-0"}, "If-Range": {`W/"*"`}}, http.StatusPartialContent},
+		{"If-Range W/ space", http.Header{"Range": {"bytes=0-0"}, "If-Range": {`W/ "etag"`}}, http.StatusPartialContent},
+		{"If-Range other, etag", http.Header{"Range": {"bytes=0-0"}, "If-Range": {`"other", "etag"`}}, http.StatusPartialContent},
+		{"If-Range other, *", http.Header{"Range": {"bytes=0-0"}, "If-Range": {`"other", *`}}, http.StatusPartialContent},
+		{"If-Range quoted *, date", http.Header{"Range": {"bytes=0-0"}, "If-Range": {`"*", ` + after.Format(http.TimeFormat)}}, http.StatusPartialContent},
+		{"If-Range other, other2", http.Header{"Range": {"bytes=0-0"}, "If-Range": {`"other", "other2"`}}, http.StatusOK},
+		{"If-Range W/*", http.Header{"Range": {"bytes=0-0"}, "If-Range": {"W/*"}}, http.StatusOK},
+		{"If-Range W/other", http.Header{"Range": {"bytes=0-0"}, "If-Range": {`W/"other"`}}, http.StatusOK},
+		{"If-Range lowercase w/", http.Header{"Range": {"bytes=0-0"}, "If-Range": {`w/"etag"`}}, http.StatusOK},
+		{"If-Range unquoted", http.Header{"Range": {"bytes=0-0"}, "If-Range": {"etag"}}, http.StatusOK},
+		{"If-Range junk then quoted", http.Header{"Range": {"bytes=0-0"}, "If-Range": {`abc"etag"`}}, http.StatusOK},
+		{"If-Range date, junk", http.Header{"Range": {"bytes=0-0"}, "If-Range": {after.Format(http.TimeFormat) + ", junk"}}, http.StatusOK},
+
+		// The first of repeated lines decides how they are read: ETags are matched in all the
+		// lines, but only the first date is parsed.
+		{"If-Range lines other, etag", http.Header{"Range": {"bytes=0-0"}, "If-Range": {`"other"`, `"etag"`}}, http.StatusPartialContent},
+		{"If-Range lines other, date", http.Header{"Range": {"bytes=0-0"}, "If-Range": {`"other"`, after.Format(http.TimeFormat)}}, http.StatusOK},
+		{"If-Range lines date, junk", http.Header{"Range": {"bytes=0-0"}, "If-Range": {after.Format(http.TimeFormat), "junk"}}, http.StatusPartialContent},
+		{"If-Range lines date, other", http.Header{"Range": {"bytes=0-0"}, "If-Range": {after.Format(http.TimeFormat), `"other"`}}, http.StatusPartialContent},
+		{"If-Range lines junk, date", http.Header{"Range": {"bytes=0-0"}, "If-Range": {"junk", after.Format(http.TimeFormat)}}, http.StatusOK},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				require.Equal(t, tt.expStatus, serve(t, objectAPI, method, "/bucket/key", tt.header, nil).StatusCode, method)
+			}
 		})
 	}
 }
@@ -1504,10 +1658,12 @@ func TestCopyPreconditionCondition(t *testing.T) {
 	for _, tt := range []struct {
 		header, value, condition string
 	}{
-		{"X-Amz-Copy-Source-If-Match", `"other"`, "x-amz-copy-source-if-match"},
-		{"X-Amz-Copy-Source-If-Unmodified-Since", before, "x-amz-copy-source-if-unmodified-since"},
-		{"X-Amz-Copy-Source-If-None-Match", `"etag"`, "x-amz-copy-source-if-none-match"},
-		{"X-Amz-Copy-Source-If-Modified-Since", after, "x-amz-copy-source-if-modified-since"},
+		{"X-Amz-Copy-Source-If-Match", `"other"`, "x-amz-copy-source-If-Match"},
+		{"X-Amz-Copy-Source-If-Unmodified-Since", before, "x-amz-copy-source-If-Unmodified-Since"},
+		{"X-Amz-Copy-Source-If-None-Match", `"etag"`, "x-amz-copy-source-If-None-Match"},
+		{"X-Amz-Copy-Source-If-Modified-Since", after, "x-amz-copy-source-If-Modified-Since"},
+		// S3 parses dates more leniently than net/http.
+		{"X-Amz-Copy-Source-If-Modified-Since", strings.ToLower(after), "x-amz-copy-source-If-Modified-Since"},
 	} {
 		for name, target := range map[string]string{
 			"CopyObject":     "/bucket/dst",
@@ -1518,6 +1674,8 @@ func TestCopyPreconditionCondition(t *testing.T) {
 				resp := serve(t, objectAPI, http.MethodPut, target, header, nil)
 				require.Equal(t, http.StatusPreconditionFailed, resp.StatusCode, resp.Body)
 				require.Contains(t, resp.Body, "<Condition>"+tt.condition+"</Condition>")
+				require.Empty(t, resp.Header.Get("ETag"))
+				require.Empty(t, resp.Header.Get("Last-Modified"))
 			})
 		}
 	}
