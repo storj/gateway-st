@@ -788,8 +788,23 @@ func TestMultipartUploadChecksums(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
 		require.NotContains(t, resp.Body, "Checksum")
 
-		resp = complete("default", uploadID, "<ChecksumCRC64NVME>jSnVw/bqjr4=</ChecksumCRC64NVME>", nil)
-		require.Contains(t, resp.Body, "<Code>InvalidPart</Code>")
+		// A part checksum that names the upload's default algorithm is checked,
+		// and one that names another algorithm is ignored, because the upload
+		// reports no checksums.
+		_, namedUploadID := create(t, "default-named", nil)
+		resp = putPart("default-named", namedUploadID, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+		resp = complete("default-named", namedUploadID, "<ChecksumCRC64NVME>jSnVw/bqjr4=</ChecksumCRC64NVME>", nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+		require.Contains(t, resp.Body, "<ChecksumCRC64NVME>jSnVw/bqjr4=</ChecksumCRC64NVME><ChecksumType>FULL_OBJECT</ChecksumType>")
+
+		_, otherUploadID := create(t, "default-other", nil)
+		resp = putPart("default-other", otherUploadID, http.Header{"X-Amz-Checksum-Crc32": {crc32Value}})
+		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+		resp = complete("default-other", otherUploadID, "<ChecksumCRC32>"+crc32Value+"</ChecksumCRC32>", nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+		require.Contains(t, resp.Body, "<ChecksumCRC64NVME>jSnVw/bqjr4=</ChecksumCRC64NVME><ChecksumType>FULL_OBJECT</ChecksumType>")
+
 		resp = complete("default", uploadID, "", http.Header{"X-Amz-Checksum-Type": {"FULL_OBJECT"}})
 		require.Contains(t, resp.Body, "<Message>The upload was created using the null checksum mode. The complete request must use the same checksum mode.</Message>")
 

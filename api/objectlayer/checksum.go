@@ -295,7 +295,9 @@ func NewPartChecksum(data *PutObjReader, upload Checksum, requested ChecksumAlgo
 // CompleteChecksum returns the checksum of an object completed from the parts of an upload with
 // checksums like upload, with the stored checksums and sizes of stored, which the request names
 // as parts. It checks the checksums that the request names, and the type and value in opts. An
-// upload without checksums ignores them, unlike S3, which refuses some.
+// upload without checksums ignores them, unlike S3, which refuses some. An upload whose checksums
+// use the default algorithm reports no checksums, so it ignores a part checksum that names another
+// algorithm, while it checks one that names the default algorithm.
 func CompleteChecksum(upload Checksum, parts []CompletePart, stored []PartChecksum, opts ObjectOptions) (Checksum, error) {
 	if upload.Algorithm == ChecksumAlgorithmNone {
 		return Checksum{}, nil
@@ -321,13 +323,13 @@ func CompleteChecksum(upload Checksum, parts []CompletePart, stored []PartChecks
 
 	for i, part := range parts {
 		switch {
-		case upload.Default && part.Checksum.Algorithm != ChecksumAlgorithmNone:
-			// Like S3, which reports the upload as without checksums.
-			return Checksum{}, InvalidPart{PartNumber: part.PartNumber, GotETag: part.ETag}
 		case part.Checksum.Algorithm == ChecksumAlgorithmNone:
 			if upload.Composite {
 				return Checksum{}, MissingPartChecksum{Algorithm: upload.Algorithm, PartNumber: part.PartNumber}
 			}
+		case upload.Default && part.Checksum.Algorithm != upload.Algorithm:
+			// The upload reports no checksums, so a part checksum that names
+			// another algorithm can't be compared with the stored one.
 		case part.Checksum.Algorithm != upload.Algorithm:
 			return Checksum{}, PartChecksumMismatch{Algorithm: part.Checksum.Algorithm, PartNumber: part.PartNumber}
 		case part.Checksum.Value != stored[i].Value:

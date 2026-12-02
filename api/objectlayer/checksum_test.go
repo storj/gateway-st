@@ -231,7 +231,12 @@ func TestCompleteChecksum(t *testing.T) {
 		}
 		return parts
 	}
-	const crc32 = objectlayer.ChecksumAlgorithmCRC32
+	const (
+		crc32  = objectlayer.ChecksumAlgorithmCRC32
+		sha256 = objectlayer.ChecksumAlgorithmSHA256
+
+		sha256HelloWorld = "uU0nuZNNPgilLlLX2n2r+sSE7+N6U4DukIj3rOLvzek="
+	)
 	composite := objectlayer.Checksum{Algorithm: crc32, Composite: true}
 	full := objectlayer.Checksum{Algorithm: crc32}
 	defaulted := objectlayer.Checksum{Algorithm: crc32, Default: true}
@@ -250,8 +255,8 @@ func TestCompleteChecksum(t *testing.T) {
 		{name: "composite without part checksums", upload: composite, parts: named(crc32, "", ""),
 			err: objectlayer.MissingPartChecksum{Algorithm: crc32, PartNumber: 1}},
 		{name: "composite wrong part checksum", upload: composite, parts: named(crc32, "yZRlqg==", "DUoRhQ=="), err: objectlayer.InvalidPart{PartNumber: 1}},
-		{name: "composite other algorithm part checksum", upload: composite, parts: named(objectlayer.ChecksumAlgorithmSHA256, "uU0nuZNNPgilLlLX2n2r+sSE7+N6U4DukIj3rOLvzek=", "x"),
-			err: objectlayer.PartChecksumMismatch{Algorithm: objectlayer.ChecksumAlgorithmSHA256, PartNumber: 1}},
+		{name: "composite other algorithm part checksum", upload: composite, parts: named(sha256, sha256HelloWorld, "x"),
+			err: objectlayer.PartChecksumMismatch{Algorithm: sha256, PartNumber: 1}},
 		{name: "composite type FULL_OBJECT", upload: composite, parts: named(crc32, "r/zBbw==", "DUoRhQ=="), opts: objectlayer.ObjectOptions{ChecksumType: objectlayer.ChecksumTypeFullObject},
 			err: objectlayer.ChecksumTypeMismatch{Upload: objectlayer.ChecksumTypeComposite}},
 		{name: "composite whole checksum", upload: composite, parts: named(crc32, "r/zBbw==", "DUoRhQ=="),
@@ -275,7 +280,10 @@ func TestCompleteChecksum(t *testing.T) {
 		{name: "default", upload: defaulted, parts: named(crc32, "", ""), want: fullWant},
 		{name: "default whole checksum without type", upload: defaulted, parts: named(crc32, "", ""),
 			opts: objectlayer.ObjectOptions{ChecksumAlgorithm: crc32, ChecksumValue: "DUoRhQ=="}, want: fullWant},
-		{name: "default with part checksums", upload: defaulted, parts: named(crc32, "r/zBbw==", "DUoRhQ=="),
+		{name: "default with part checksums", upload: defaulted, parts: named(crc32, "r/zBbw==", "DUoRhQ=="), want: fullWant},
+		{name: "default with another algorithm's part checksums", upload: defaulted,
+			parts: named(sha256, sha256HelloWorld, sha256HelloWorld), want: fullWant},
+		{name: "default with a wrong part checksum", upload: defaulted, parts: named(crc32, "yZRlqg==", "DUoRhQ=="),
 			err: objectlayer.InvalidPart{PartNumber: 1}},
 		{name: "default type FULL_OBJECT", upload: defaulted, parts: named(crc32, "", ""), opts: objectlayer.ObjectOptions{ChecksumType: objectlayer.ChecksumTypeFullObject},
 			err: objectlayer.ChecksumTypeMismatch{Upload: objectlayer.ChecksumTypeNone}},

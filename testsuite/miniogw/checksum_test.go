@@ -535,13 +535,7 @@ func TestMultipartChecksums(t *testing.T) {
 			require.Len(t, uploads.Uploads, 1)
 			require.Equal(t, uploadDefault, uploads.Uploads[0].Checksum)
 
-			// Like S3, which reports the upload as without checksums.
-			_, err = layer.CompleteMultipartUpload(ctx, testBucket, "default", uploadID, completeParts, objectlayer.ObjectOptions{})
-			require.ErrorAs(t, err, new(objectlayer.InvalidPart))
-
-			for i := range completeParts {
-				completeParts[i].Checksum = objectlayer.Checksum{}
-			}
+			// Naming the default algorithm's checksums is checked.
 			info, err := layer.CompleteMultipartUpload(ctx, testBucket, "default", uploadID, completeParts, objectlayer.ObjectOptions{})
 			require.NoError(t, err)
 			require.Equal(t, objectlayer.Checksum{Algorithm: crc64nvmeAlgorithm, Value: b64(crc64Of(whole))}, info.Checksum)
@@ -549,6 +543,25 @@ func TestMultipartChecksums(t *testing.T) {
 			info, err = layer.GetObjectInfo(ctx, testBucket, "default", objectlayer.ObjectOptions{})
 			require.NoError(t, err)
 			require.Equal(t, "bar", info.UserDefined["foo"])
+
+			// A checksum that names another algorithm is ignored, because the upload reports no
+			// checksums.
+			otherUploadID, otherParts := upload(t, layer, "default-other", objectlayer.ObjectOptions{}, crc32Algorithm)
+			for i := range otherParts {
+				otherParts[i].Checksum = objectlayer.Checksum{Algorithm: crc32Algorithm, Value: b64(crc32Of(parts[i]))}
+			}
+			info, err = layer.CompleteMultipartUpload(ctx, testBucket, "default-other", otherUploadID, otherParts, objectlayer.ObjectOptions{})
+			require.NoError(t, err)
+			require.Equal(t, objectlayer.Checksum{Algorithm: crc64nvmeAlgorithm, Value: b64(crc64Of(whole))}, info.Checksum)
+
+			// Without named checksums, the upload completes with the default one too.
+			noneUploadID, noneParts := upload(t, layer, "default-none", objectlayer.ObjectOptions{}, crc32Algorithm)
+			for i := range noneParts {
+				noneParts[i].Checksum = objectlayer.Checksum{}
+			}
+			info, err = layer.CompleteMultipartUpload(ctx, testBucket, "default-none", noneUploadID, noneParts, objectlayer.ObjectOptions{})
+			require.NoError(t, err)
+			require.Equal(t, objectlayer.Checksum{Algorithm: crc64nvmeAlgorithm, Value: b64(crc64Of(whole))}, info.Checksum)
 		})
 
 		// A part put through a gateway with object checksums off has none, which leaves the upload's
