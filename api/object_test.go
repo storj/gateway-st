@@ -1465,4 +1465,10 @@ func TestWritesIgnoreIfMatch(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
 	require.Contains(t, resp.Body, "<Deleted><Key>batch</Key></Deleted>")
 	require.Equal(t, http.StatusNotFound, serve(t, objectAPI, http.MethodHead, "/bucket/batch", nil, nil).StatusCode)
+
+	// An If-Match of * is accepted like any other If-Match, like minio's handlers.
+	resp = serve(t, objectAPI, http.MethodPut, "/bucket/star", http.Header{"If-Match": {"*"}}, []byte("x"))
+	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+	resp = serve(t, objectAPI, http.MethodPut, "/bucket/star", http.Header{"If-Match": {"*"}, "X-Amz-Copy-Source": {"/bucket/src"}}, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
 }

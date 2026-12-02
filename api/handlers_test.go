@@ -64,6 +64,7 @@ type fakeObjectLayer struct {
 	getBucketLocation       func(ctx context.Context, bucket string) (string, error)
 	getObjectInfo           func(ctx context.Context, bucket, object string, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error)
 	getObjectNInfo          func(ctx context.Context, bucket, object string, rs *objectlayer.HTTPRangeSpec, h http.Header, lockType objectlayer.LockType, opts objectlayer.ObjectOptions) (*objectlayer.GetObjectReader, error)
+	putObject               func(ctx context.Context, bucket, object string, data *objectlayer.PutObjReader, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error)
 	copyObject              func(ctx context.Context, srcBucket, srcObject, dstBucket, dstObject string, srcInfo objectlayer.ObjectInfo, srcOpts, dstOpts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error)
 	deleteObject            func(ctx context.Context, bucket, object string, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error)
 	deleteObjectTags        func(ctx context.Context, bucket, object string, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error)
@@ -135,6 +136,13 @@ func (f *fakeObjectLayer) GetObjectNInfo(ctx context.Context, bucket, object str
 		return nil, err
 	}
 	return f.getObjectNInfo(ctx, bucket, object, rs, h, lockType, opts)
+}
+
+func (f *fakeObjectLayer) PutObject(ctx context.Context, bucket, object string, data *objectlayer.PutObjReader, opts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
+	if err := f.record("PutObject"); err != nil {
+		return objectlayer.ObjectInfo{}, err
+	}
+	return f.putObject(ctx, bucket, object, data, opts)
 }
 
 func (f *fakeObjectLayer) CopyObject(ctx context.Context, srcBucket, srcObject, dstBucket, dstObject string, srcInfo objectlayer.ObjectInfo, srcOpts, dstOpts objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
@@ -2263,11 +2271,7 @@ func TestConditionsNotImplemented(t *testing.T) {
 		header               http.Header
 		body                 []byte
 	}{
-		// S3 refuses If-Match * on writes, If-Match with If-None-Match, and If-Match on deletes of a
-		// version.
-		{"PutObject If-Match *", http.MethodPut, "/bucket/key", http.Header{"If-Match": {"*"}}, []byte("data")},
-		{"CopyObject If-Match *", http.MethodPut, "/bucket/key", http.Header{"If-Match": {"*"}, "X-Amz-Copy-Source": {"/bucket/src"}}, nil},
-		{"CompleteMultipartUpload If-Match *", http.MethodPost, "/bucket/key?uploadId=upload-id", http.Header{"If-Match": {"*"}}, completeBody},
+		// S3 refuses If-Match with If-None-Match, and If-Match on deletes of a version.
 		{"PutObject If-Match and If-None-Match", http.MethodPut, "/bucket/key", http.Header{"If-Match": {`"etag"`}, "If-None-Match": {"*"}}, []byte("data")},
 		{"DeleteObject version If-Match", http.MethodDelete, "/bucket/key?versionId=00000000000000000000000000000001", http.Header{"If-Match": {`"etag"`}}, nil},
 		{"DeleteObject size", http.MethodDelete, "/bucket/key", http.Header{"X-Amz-If-Match-Size": {"5"}}, nil},
@@ -2317,6 +2321,19 @@ func TestConditionsNotImplemented(t *testing.T) {
 		resp = serveHTTP(t, objectAPI, http.MethodPost, "/bucket/key?uploadId=upload-id", http.Header{"If-None-Match": {"*"}}, completeBody)
 		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
 		require.Equal(t, []string{"*"}, gotCompleteOpts.IfNoneMatch)
+
+		// If-Match * passes through like any other If-Match, unchecked, as minio serves it.
+		objectAPI.putObject = func(_ context.Context, bucket, object string, _ *objectlayer.PutObjReader, _ objectlayer.ObjectOptions) (objectlayer.ObjectInfo, error) {
+			return objectlayer.ObjectInfo{Bucket: bucket, Name: object}, nil
+		}
+		resp = serveHTTP(t, objectAPI, http.MethodPut, "/bucket/key", http.Header{"If-Match": {"*"}}, []byte("data"))
+		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+
+		resp = serveHTTP(t, objectAPI, http.MethodPut, "/bucket/key", http.Header{"If-Match": {"*"}, "X-Amz-Copy-Source": {"/bucket/src"}}, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+
+		resp = serveHTTP(t, objectAPI, http.MethodPost, "/bucket/key?uploadId=upload-id", http.Header{"If-Match": {"*"}}, completeBody)
+		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
 	})
 }
 

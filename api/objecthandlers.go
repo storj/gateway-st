@@ -1527,19 +1527,19 @@ const (
 
 // rejectUnsupportedConditions writes an error and returns true if r has a condition that S3
 // doesn't support for its kind of request: an If-Modified-Since or If-Unmodified-Since header, even
-// an empty one, an If-Match of * on writes, and an If-None-Match on deletes or together with an
-// If-Match. It also refuses the x-amz-if-match-size and x-amz-if-match-last-modified-time headers,
-// which the object layer can't check because objectlayer.ObjectOptions has no fields for them,
-// repeated If-Match and If-None-Match headers, and an empty If-Match.
+// an empty one, and an If-None-Match on deletes or together with an If-Match. It also refuses the
+// x-amz-if-match-size and x-amz-if-match-last-modified-time headers, which the object layer can't
+// check because objectlayer.ObjectOptions has no fields for them, repeated If-Match and If-None-Match
+// headers, and an empty If-Match.
 //
-// It accepts any other If-Match without checking it, like minio's handlers, which serve production
-// until the api package replaces them, so that the clients that send it keep working. Reading the
-// object before the write to compare its ETag would report a compare-and-swap that a concurrent
-// write can break.
+// It accepts any other If-Match, including *, without checking it, like minio's handlers, which
+// serve production until the api package replaces them, so that the clients that send it keep
+// working. Reading the object before the write to compare its ETag or check its existence would
+// report a compare-and-swap that a concurrent write can break.
 //
 // TODO: check If-Match atomically, with an IfMatch option in objectlayer.ObjectOptions that
 // miniogw, uplink and the satellite check like IfNoneMatch, then enable ceph's conditional write
-// tests that match S3 (test_put_object_ifmatch_* and test_atomic_conditional_write_1mb).
+// failure tests that match S3 (test_put_object_ifmatch_failed and test_put_object_ifnonmatch_*).
 func (api *API) rejectUnsupportedConditions(w http.ResponseWriter, r *http.Request, kind conditionalRequest) bool {
 	// Like S3, repeated If-Match and If-None-Match lines are refused first.
 	for _, header := range []struct {
@@ -1558,8 +1558,7 @@ func (api *API) rejectUnsupportedConditions(w http.ResponseWriter, r *http.Reque
 	hasIfMatch := len(r.Header.Values(xhttp.IfMatch)) > 0
 	ifMatch := strings.TrimSpace(r.Header.Get(xhttp.IfMatch))
 	hasIfNoneMatch := len(r.Header.Values(xhttp.IfNoneMatch)) > 0
-	unsupported := ifMatch == "*" && kind == conditionalWrite ||
-		r.Header.Get(xhttp.AmzIfMatchSize) != "" ||
+	unsupported := r.Header.Get(xhttp.AmzIfMatchSize) != "" ||
 		r.Header.Get(xhttp.AmzIfMatchLastModifiedTime) != "" ||
 		len(r.Header.Values(xhttp.IfModifiedSince)) > 0 ||
 		len(r.Header.Values(xhttp.IfUnmodifiedSince)) > 0 ||
