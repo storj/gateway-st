@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -261,6 +262,8 @@ func newTestGateway(t *testing.T, ctx *testcontext.Context, planet *testplanet.P
 		gw.exe = ctx.CompileAt("../..", "storj.io/gateway")
 		if checksums {
 			gw.flags = append(gw.flags, "--s3.object-checksums")
+		} else {
+			gw.flags = append(gw.flags, "--s3.object-checksums=false")
 		}
 		if options.uploadPartCopy {
 			gw.flags = append(gw.flags, "--s3.upload-part-copy.enable")
@@ -357,7 +360,7 @@ func (gw *testGateway) serveBinary(t *testing.T, access *uplink.Access, accessKe
 		address := freeAddress(t)
 		client := createS3Client(address, accessKey, secretKey)
 
-		gateway, err := startGateway(t, gw.ctx, client, gw.exe, serialized, address, accessKey, secretKey, flags...)
+		gateway, err := startGateway(t, gw.ctx, client, gw.exe, serialized, address, accessKey, secretKey, slices.Concat(gw.flags, flags)...)
 		if errAddressInUse.Has(err) && attempt < 3 {
 			continue
 		}
