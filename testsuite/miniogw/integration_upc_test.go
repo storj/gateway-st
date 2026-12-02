@@ -84,5 +84,5 @@ func TestUploadPartCopy(t *testing.T) {
 		got, err := getObjectData(ctx, client, bucket, "copy", "")
 		require.NoError(t, err)
 		require.Equal(t, append(bytes.Clone(data), data[100:200]...), got)
-	}, withUploadPartCopy)
+	})
 }

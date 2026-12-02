@@ -56,9 +56,9 @@ var handlerPairs = [][2]gatewayKind{{binaryGateway, apiGateway}, {apiGateway, bi
 
 // runAcrossHandlers runs test with a client of each handler set, both serving the project of
 // planet's uplink.
-func runAcrossHandlers(t *testing.T, planetConfig testplanet.Config, test func(ctx *testcontext.Context, t *testing.T, clients map[gatewayKind]*s3.Client), opts ...gatewayOption) {
+func runAcrossHandlers(t *testing.T, planetConfig testplanet.Config, test func(ctx *testcontext.Context, t *testing.T, clients map[gatewayKind]*s3.Client)) {
 	testplanet.Run(t, planetConfig, func(t *testing.T, ctx *testcontext.Context, planet *testplanet.Planet) {
-		gateways, closeGateways := newTestGateways(t, ctx, planet, opts...)
+		gateways, closeGateways := newTestGateways(t, ctx, planet)
 		defer closeGateways()
 		clients := make(map[gatewayKind]*s3.Client)
 		for kind, gw := range gateways {
@@ -70,10 +70,10 @@ func runAcrossHandlers(t *testing.T, planetConfig testplanet.Config, test func(c
 
 // newTestGateways returns a gateway of each handler set for planet, and a function that closes
 // them, which must be called when the test returns, like testGateway.close.
-func newTestGateways(t *testing.T, ctx *testcontext.Context, planet *testplanet.Planet, opts ...gatewayOption) (map[gatewayKind]*testGateway, func()) {
+func newTestGateways(t *testing.T, ctx *testcontext.Context, planet *testplanet.Planet) (map[gatewayKind]*testGateway, func()) {
 	gateways := make(map[gatewayKind]*testGateway)
 	for _, kind := range []gatewayKind{binaryGateway, apiGateway} {
-		gateways[kind] = newTestGateway(t, ctx, planet, kind, opts...)
+		gateways[kind] = newTestGateway(t, ctx, planet, kind)
 	}
 	return gateways, func() {
 		for _, gw := range gateways {
@@ -371,7 +371,7 @@ func TestUploadPartCopyAcrossHandlers(t *testing.T) {
 				require.Equal(t, data, got)
 			})
 		}
-	}, withUploadPartCopy)
+	})
 }
 
 // TestListingAcrossHandlers checks listings whose first page one handler set answers and whose

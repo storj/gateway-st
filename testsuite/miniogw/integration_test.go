@@ -231,11 +231,11 @@ type testGateway struct {
 }
 
 // runIntegrationTest runs test against each gatewayKind, with a planet configured by planetConfig.
-func runIntegrationTest(t *testing.T, planetConfig testplanet.Config, test func(ctx *testcontext.Context, t *testing.T, planet *testplanet.Planet, gw *testGateway), opts ...gatewayOption) {
+func runIntegrationTest(t *testing.T, planetConfig testplanet.Config, test func(ctx *testcontext.Context, t *testing.T, planet *testplanet.Planet, gw *testGateway)) {
 	for _, kind := range []gatewayKind{binaryGateway, apiGateway} {
 		t.Run(string(kind), func(t *testing.T) {
 			testplanet.Run(t, planetConfig, func(t *testing.T, ctx *testcontext.Context, planet *testplanet.Planet) {
-				gw := newTestGateway(t, ctx, planet, kind, opts...)
+				gw := newTestGateway(t, ctx, planet, kind)
 				defer gw.close(t)
 
 				test(ctx, t, planet, gw)
@@ -247,12 +247,7 @@ func runIntegrationTest(t *testing.T, planetConfig testplanet.Config, test func(
 // newTestGateway returns a testGateway of kind for planet. Its close must be called when the test
 // returns rather than in a cleanup, because testplanet waits for the gateways' goroutines before the
 // test's cleanups would run.
-func newTestGateway(t *testing.T, ctx *testcontext.Context, planet *testplanet.Planet, kind gatewayKind, opts ...gatewayOption) *testGateway {
-	var options gatewayOptions
-	for _, opt := range opts {
-		opt(&options)
-	}
-
+func newTestGateway(t *testing.T, ctx *testcontext.Context, planet *testplanet.Planet, kind gatewayKind) *testGateway {
 	gw := &testGateway{kind: kind, ctx: ctx, planet: planet}
 	// Store checksums where the satellite allows them, like a deployment configured for them.
 	checksums := planet.Satellites[0].Config.Metainfo.ChecksumsEnabled
@@ -262,14 +257,7 @@ func newTestGateway(t *testing.T, ctx *testcontext.Context, planet *testplanet.P
 		if checksums {
 			gw.flags = append(gw.flags, "--s3.object-checksums")
 		}
-		if options.uploadPartCopy {
-			gw.flags = append(gw.flags, "--s3.upload-part-copy.enable")
-		}
 	case apiGateway:
-		var uploadPartCopy miniogw.UploadPartCopyConfig
-		if options.uploadPartCopy {
-			uploadPartCopy = miniogw.UploadPartCopyConfig{Enable: true, EnabledCombinations: []string{"*:*"}}
-		}
 		// The gateway binary's defaults, so that both kinds of gateway behave alike.
 		layer, err := miniogw.NewStorjGateway(miniogw.S3CompatibilityConfig{
 			MaxKeysLimit:             1000,
@@ -279,24 +267,13 @@ func newTestGateway(t *testing.T, ctx *testcontext.Context, planet *testplanet.P
 			DeleteObjectsConcurrency: 100,
 			ObjectChecksums:          checksums,
 			DefaultChecksumAlgorithm: "CRC64NVME",
-			UploadPartCopy:           uploadPartCopy,
+			UploadPartCopy:           miniogw.UploadPartCopyConfig{Enable: true, EnabledCombinations: []string{"*:*"}},
 		}).NewObjectLayer()
 		require.NoError(t, err)
 		gw.layer = layer
 	}
 	return gw
 }
-
-// gatewayOptions are the settings that gatewayOption changes.
-type gatewayOptions struct {
-	uploadPartCopy bool
-}
-
-// gatewayOption changes a test gateway from the gateway binary's defaults.
-type gatewayOption func(*gatewayOptions)
-
-// withUploadPartCopy enables UploadPartCopy, which the gateway disables by default.
-func withUploadPartCopy(o *gatewayOptions) { o.uploadPartCopy = true }
 
 // close stops the gateways.
 func (gw *testGateway) close(t *testing.T) {

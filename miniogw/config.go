@@ -17,7 +17,7 @@ type ServerConfig struct {
 
 // UploadPartCopyConfig defines the configuration for the UploadPartCopy feature.
 type UploadPartCopyConfig struct {
-	Enable              bool     `help:"return 501 (Not Implemented) for UploadPartCopy calls if not enabled" default:"false"`
+	Enable              bool     `help:"return 501 (Not Implemented) for UploadPartCopy calls if disabled" default:"true"`
 	EnabledCombinations []string `help:"combinations ((public project ID):(bucket location),…) where UploadPartCopy is enabled" default:"*:*"`
 	DiscountEgress      bool     `help:"if true, UploadPartCopy calls do not incur egress fees" default:"false"`
 }
