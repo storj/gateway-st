@@ -1079,15 +1079,50 @@ func (layer *gatewayLayer) DeleteObjects(ctx context.Context, bucket string, obj
 	}
 
 	items := make([]versioned.DeleteObjectsItem, 0, len(objects))
+	remaining := make([]objectlayer.ObjectToDelete, 0, len(objects))
+	nullVersions := make(map[string]string)
+	var nullDeleted []objectlayer.DeletedObject
 	for _, object := range objects {
-		version, err := decodeVersionID(object.VersionID)
-		if err != nil {
-			return nil, nil, ErrObjectVersionInvalid
+		if object.VersionID != nullVersionID {
+			version, err := decodeVersionID(object.VersionID)
+			if err != nil {
+				return nil, nil, ErrObjectVersionInvalid
+			}
+			remaining = append(remaining, object)
+			items = append(items, metaclient.DeleteObjectsItem{
+				ObjectKey: object.ObjectName,
+				Version:   version,
+			})
+			continue
 		}
+
+		version, ok, err := layer.resolveDeleteVersionID(ctx, project, bucket, object.ObjectName, nullVersionID)
+		if err != nil {
+			deleteErrors = append(deleteErrors, objectlayer.DeleteObjectsError{
+				ObjectName: object.ObjectName,
+				VersionID:  object.VersionID,
+				Error:      ConvertError(err, bucket, object.ObjectName),
+			})
+			continue
+		}
+		if !ok {
+			// S3 reports a delete of a version that doesn't exist as deleted without changing
+			// anything.
+			nullDeleted = append(nullDeleted, objectlayer.DeletedObject{
+				ObjectName: object.ObjectName,
+				VersionID:  nullVersionID,
+			})
+			continue
+		}
+		nullVersions[object.ObjectName] = string(version)
+		remaining = append(remaining, object)
 		items = append(items, metaclient.DeleteObjectsItem{
 			ObjectKey: object.ObjectName,
 			Version:   version,
 		})
+	}
+	if len(items) == 0 && len(objects) > 0 {
+		return nullDeleted, deleteErrors, nil
 	}
 
 	results, err := versioned.DeleteObjects(ctx, project, bucket, items, &metaclient.DeleteObjectsOptions{
@@ -1096,8 +1131,16 @@ func (layer *gatewayLayer) DeleteObjects(ctx context.Context, bucket string, obj
 	})
 	if err != nil {
 		if errors.Is(err, versioned.ErrDeleteObjectsUnimplemented) {
-			deletedObjects, deleteErrors = layer.deleteObjectsFallback(ctx, bucket, objects, opts)
-			return deletedObjects, deleteErrors, nil
+			fallbackDeleted, fallbackErrors := layer.deleteObjectsFallback(ctx, bucket, remaining, opts)
+			for i := range fallbackDeleted {
+				if _, ok := nullVersions[fallbackDeleted[i].ObjectName]; ok {
+					fallbackDeleted[i].VersionID = nullVersionID
+					if fallbackDeleted[i].DeleteMarker {
+						fallbackDeleted[i].DeleteMarkerVersionID = nullVersionID
+					}
+				}
+			}
+			return append(nullDeleted, fallbackDeleted...), append(deleteErrors, fallbackErrors...), nil
 		}
 		return nil, nil, ConvertError(err, bucket, "")
 	}
@@ -1110,8 +1153,12 @@ func (layer *gatewayLayer) DeleteObjects(ctx context.Context, bucket string, obj
 	}
 
 	deletedObjects = make([]objectlayer.DeletedObject, 0, len(results)-numErrs)
-	deleteErrors = make([]objectlayer.DeleteObjectsError, 0, numErrs)
+	deletedObjects = append(deletedObjects, nullDeleted...)
 	for _, result := range results {
+		requestedNull := false
+		if nullVersion, ok := nullVersions[result.ObjectKey]; ok {
+			requestedNull = nullVersion == string(result.RequestedVersion)
+		}
 		switch result.Status {
 		case storj.DeleteObjectsStatusOK:
 			deleted := objectlayer.DeletedObject{
@@ -1128,16 +1175,30 @@ func (layer *gatewayLayer) DeleteObjects(ctx context.Context, bucket string, obj
 				deleted.DeleteMarker = true
 				deleted.DeleteMarkerVersionID = encodeVersionID(result.Marker.Version)
 			}
+			if requestedNull {
+				deleted.VersionID = nullVersionID
+				if deleted.DeleteMarker {
+					deleted.DeleteMarkerVersionID = nullVersionID
+				}
+			}
 			deletedObjects = append(deletedObjects, deleted)
 		case storj.DeleteObjectsStatusNotFound:
+			versionID := encodeVersionID(result.RequestedVersion)
+			if requestedNull {
+				versionID = nullVersionID
+			}
 			deletedObjects = append(deletedObjects, objectlayer.DeletedObject{
 				ObjectName: result.ObjectKey,
-				VersionID:  encodeVersionID(result.RequestedVersion),
+				VersionID:  versionID,
 			})
 		default:
+			versionID := encodeVersionID(result.RequestedVersion)
+			if requestedNull {
+				versionID = nullVersionID
+			}
 			deleteErrors = append(deleteErrors, objectlayer.DeleteObjectsError{
 				ObjectName: result.ObjectKey,
-				VersionID:  encodeVersionID(result.RequestedVersion),
+				VersionID:  versionID,
 				Error:      convertDeleteObjectsStatus(result.Status),
 			})
 		}

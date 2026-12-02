@@ -1226,6 +1226,12 @@ func (l *Layer) DeleteObjects(ctx context.Context, bucket string, objects []obje
 			deletedObject.DeleteMarker = true
 			deletedObject.DeleteMarkerVersionID = result.marker.VersionID
 		}
+		if object.VersionID == nullVersionID {
+			deletedObject.VersionID = nullVersionID
+			if deletedObject.DeleteMarker {
+				deletedObject.DeleteMarkerVersionID = nullVersionID
+			}
+		}
 		deletedObjects = append(deletedObjects, deletedObject)
 	}
 	return deletedObjects, deleteErrs, nil

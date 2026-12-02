@@ -2598,6 +2598,91 @@ func TestDeleteObjects(t *testing.T) {
 	})
 }
 
+func TestDeleteObjectsNullVersion(t *testing.T) {
+	testplanet.Run(t, testplanet.Config{
+		SatelliteCount: 1, UplinkCount: 1,
+		Reconfigure: testplanet.Reconfigure{
+			Satellite: func(log *zap.Logger, index int, config *satellite.Config) {
+				config.Metainfo.DeleteObjectsEnabled = true
+			},
+			Uplink: func(log *zap.Logger, index int, config *testplanet.UplinkConfig) {
+				config.DefaultPathCipher = storj.EncNull
+			},
+		},
+	}, func(t *testing.T, ctx *testcontext.Context, planet *testplanet.Planet) {
+		sat, upl := planet.Satellites[0], planet.Uplinks[0]
+		project, err := upl.OpenProject(ctx, sat)
+		require.NoError(t, err)
+		defer ctx.Check(project.Close)
+
+		ctxWithProject := miniogw.WithCredentials(ctx, project, miniogw.CredentialsInfo{Access: upl.Access[sat.ID()]})
+		layer, err := miniogw.NewStorjGateway(defaultS3CompatibilityConfig).NewGatewayLayer(auth.Credentials{})
+		require.NoError(t, err)
+		defer func() { require.NoError(t, layer.Shutdown(ctxWithProject)) }()
+
+		// In a bucket that was never versioned, the null version is the object, so naming it
+		// deletes the object.
+		require.NoError(t, layer.MakeBucketWithLocation(ctxWithProject, testBucket, minio.BucketOptions{}))
+		_, err = createFile(ctxWithProject, project, testBucket, testFile, []byte("data"), nil)
+		require.NoError(t, err)
+
+		deleted, deleteErrs, err := layer.DeleteObjects(ctxWithProject, testBucket, []minio.ObjectToDelete{{
+			ObjectName: testFile,
+			VersionID:  "null",
+		}}, minio.ObjectOptions{})
+		require.NoError(t, err)
+		require.Empty(t, deleteErrs)
+		require.Len(t, deleted, 1)
+		require.Equal(t, testFile, deleted[0].ObjectName)
+		require.Equal(t, "null", deleted[0].VersionID)
+		_, err = project.StatObject(ctxWithProject, testBucket, testFile)
+		require.ErrorIs(t, err, uplink.ErrObjectNotFound)
+
+		// A bucket that has been versioned keeps the null version under newer versions. Naming
+		// the null version still deletes it, and reports it as null.
+		require.NoError(t, layer.MakeBucketWithLocation(ctxWithProject, testBucketB, minio.BucketOptions{}))
+		_, err = createFile(ctxWithProject, project, testBucketB, testFile2, []byte("data"), nil)
+		require.NoError(t, err)
+		require.NoError(t, layer.SetBucketVersioning(ctxWithProject, testBucketB, &versioning.Versioning{Status: versioning.Enabled}))
+		_, err = createFile(ctxWithProject, project, testBucketB, testFile2, []byte("newer"), nil)
+		require.NoError(t, err)
+		_, err = createFile(ctxWithProject, project, testBucketB, testFile3, []byte("data"), nil)
+		require.NoError(t, err)
+
+		deleted, deleteErrs, err = layer.DeleteObjects(ctxWithProject, testBucketB, []minio.ObjectToDelete{
+			{ObjectName: testFile2, VersionID: "null"},
+			{ObjectName: testFile3},
+		}, minio.ObjectOptions{})
+		require.NoError(t, err)
+		require.Empty(t, deleteErrs)
+		require.Len(t, deleted, 2)
+		deletedByName := make(map[string]minio.DeletedObject, len(deleted))
+		for _, object := range deleted {
+			deletedByName[object.ObjectName] = object
+		}
+		require.Equal(t, "null", deletedByName[testFile2].VersionID)
+		require.True(t, deletedByName[testFile3].DeleteMarker)
+
+		// The newer version is still there, without a null version below it.
+		info, err := layer.GetObjectInfo(ctxWithProject, testBucketB, testFile2, minio.ObjectOptions{})
+		require.NoError(t, err)
+		require.Equal(t, int64(5), info.Size)
+		_, err = layer.GetObjectInfo(ctxWithProject, testBucketB, testFile2, minio.ObjectOptions{VersionID: "null"})
+		require.ErrorIs(t, err, minio.VersionNotFound{Bucket: testBucketB, Object: testFile2, VersionID: "null"})
+
+		// Deleting a null version that doesn't exist is a no-op, like S3.
+		deleted, deleteErrs, err = layer.DeleteObjects(ctxWithProject, testBucketB, []minio.ObjectToDelete{{
+			ObjectName: testFile2,
+			VersionID:  "null",
+		}}, minio.ObjectOptions{})
+		require.NoError(t, err)
+		require.Empty(t, deleteErrs)
+		require.Equal(t, []minio.DeletedObject{{ObjectName: testFile2, VersionID: "null"}}, deleted)
+		_, err = layer.GetObjectInfo(ctxWithProject, testBucketB, testFile2, minio.ObjectOptions{})
+		require.NoError(t, err)
+	})
+}
+
 func TestDeleteObjectsFallback(t *testing.T) {
 	t.Parallel()
 
@@ -2655,6 +2740,16 @@ func TestDeleteObjectsFallback(t *testing.T) {
 		_, err = project.StatObject(ctx, testBucketInfo.Name, testFile2)
 		require.NoError(t, err)
 		_, err = project.StatObject(ctx, testBucketInfo.Name, testFile3)
+		assert.True(t, errors.Is(err, uplink.ErrObjectNotFound))
+
+		// The fallback addresses the null version by name too.
+		_, err = createFile(ctx, project, testBucketInfo.Name, "null", []byte("data"), nil)
+		require.NoError(t, err)
+		deletedObjects, deleteErrors, err = layer.DeleteObjects(ctx, testBucket, []minio.ObjectToDelete{{ObjectName: "null", VersionID: "null"}}, minio.ObjectOptions{})
+		require.NoError(t, err)
+		require.Empty(t, deleteErrors)
+		require.Len(t, deletedObjects, 1)
+		_, err = project.StatObject(ctx, testBucketInfo.Name, "null")
 		assert.True(t, errors.Is(err, uplink.ErrObjectNotFound))
 	})
 }

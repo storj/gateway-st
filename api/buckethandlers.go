@@ -1072,7 +1072,9 @@ func (api *API) DeleteObjectsHandler(w http.ResponseWriter, r *http.Request) {
 			// stale ETag, NoSuchKey for a missing object and NotImplemented with a VersionId.
 		}
 
-		if loc.hasVersionID {
+		// The null version is addressed by name, not by a stream version ID, so it is left to
+		// the object layer like a version ID.
+		if loc.hasVersionID && loc.versionID != nullVersionID {
 			err := validateVersionID(loc.versionID)
 			if errors.Is(err, apierr.CodeInvalidVersionID) {
 				// Unlike the single-object operations, S3 reports an empty or malformed version ID
