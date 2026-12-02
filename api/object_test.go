@@ -1466,3 +1466,23 @@ func TestWritesIgnoreIfMatch(t *testing.T) {
 	require.Contains(t, resp.Body, "<Deleted><Key>batch</Key></Deleted>")
 	require.Equal(t, http.StatusNotFound, serve(t, objectAPI, http.MethodHead, "/bucket/batch", nil, nil).StatusCode)
 }
+
+// TestNullVersion checks that versionId=null addresses the object's unversioned version.
+func TestNullVersion(t *testing.T) {
+	objectAPI := fsobjects.New(t.TempDir())
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket", nil, nil).StatusCode)
+
+	data := []byte("hello world")
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket/key", nil, data).StatusCode)
+
+	resp := serve(t, objectAPI, http.MethodGet, "/bucket/key?versionId=null", nil, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+	require.Equal(t, string(data), resp.Body)
+
+	// The null version is the object's latest version after versioning is enabled, and deleting
+	// it removes the object.
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket?versioning", nil,
+		[]byte(`<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>`)).StatusCode)
+	require.Equal(t, http.StatusNoContent, serve(t, objectAPI, http.MethodDelete, "/bucket/key?versionId=null", nil, nil).StatusCode)
+	require.Equal(t, http.StatusNotFound, serve(t, objectAPI, http.MethodGet, "/bucket/key", nil, nil).StatusCode)
+}

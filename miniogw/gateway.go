@@ -536,9 +536,9 @@ func (layer *gatewayLayer) GetObjectNInfo(ctx context.Context, bucket, object st
 		return nil, err
 	}
 
-	version, err := decodeVersionID(opts.VersionID)
+	version, err := layer.resolveVersionID(ctx, project, bucket, object, opts.VersionID)
 	if err != nil {
-		return nil, ConvertError(err, bucket, object)
+		return nil, convertReadError(err, bucket, object, opts.VersionID)
 	}
 
 	var objectInfo objectlayer.ObjectInfo
@@ -647,9 +647,9 @@ func (layer *gatewayLayer) GetObjectInfo(ctx context.Context, bucket, objectPath
 		return objectlayer.ObjectInfo{}, err
 	}
 
-	version, err := decodeVersionID(opts.VersionID)
+	version, err := layer.resolveVersionID(ctx, project, bucket, objectPath, opts.VersionID)
 	if err != nil {
-		return objectlayer.ObjectInfo{}, ConvertError(err, bucket, objectPath)
+		return objectlayer.ObjectInfo{}, convertReadError(err, bucket, objectPath, opts.VersionID)
 	}
 
 	// Parts cost another request, so they're only listed when asked for.
@@ -1036,7 +1036,7 @@ func (layer *gatewayLayer) DeleteObject(ctx context.Context, bucket, objectPath 
 		return objectlayer.ObjectInfo{}, err
 	}
 
-	version, err := decodeVersionID(opts.VersionID)
+	version, err := layer.resolveDeleteVersionID(ctx, bucket, opts.VersionID)
 	if err != nil {
 		return objectlayer.ObjectInfo{}, ConvertError(err, bucket, objectPath)
 	}
@@ -1296,7 +1296,7 @@ func (layer *gatewayLayer) GetObjectTags(ctx context.Context, bucket, objectPath
 		return nil, err
 	}
 
-	version, err := decodeVersionID(opts.VersionID)
+	version, err := layer.resolveVersionID(ctx, project, bucket, objectPath, opts.VersionID)
 	if err != nil {
 		return nil, ConvertError(err, bucket, objectPath)
 	}
@@ -1442,7 +1442,7 @@ func (layer *gatewayLayer) GetObjectLegalHold(ctx context.Context, bucketName, o
 		return nil, ConvertError(err, bucketName, object)
 	}
 
-	versionID, err := decodeVersionID(version)
+	versionID, err := layer.resolveVersionID(ctx, project, bucketName, object, version)
 	if err != nil {
 		return nil, ConvertError(err, bucketName, object)
 	}
@@ -1472,7 +1472,7 @@ func (layer *gatewayLayer) SetObjectLegalHold(ctx context.Context, bucketName, o
 		return ConvertError(err, bucketName, object)
 	}
 
-	versionID, err := decodeVersionID(version)
+	versionID, err := layer.resolveVersionID(ctx, project, bucketName, object, version)
 	if err != nil {
 		return ConvertError(err, bucketName, object)
 	}
@@ -1500,7 +1500,7 @@ func (layer *gatewayLayer) GetObjectRetention(ctx context.Context, bucketName, o
 		return nil, ConvertError(err, bucketName, object)
 	}
 
-	versionID, err := decodeVersionID(version)
+	versionID, err := layer.resolveVersionID(ctx, project, bucketName, object, version)
 	if err != nil {
 		return nil, ConvertError(err, bucketName, object)
 	}
@@ -1542,7 +1542,7 @@ func (layer *gatewayLayer) SetObjectRetention(ctx context.Context, bucketName, o
 		retention.RetainUntil = opts.Retention.RetainUntilDate
 	}
 
-	versionID, err := decodeVersionID(version)
+	versionID, err := layer.resolveVersionID(ctx, project, bucketName, object, version)
 	if err != nil {
 		return ConvertError(err, bucketName, object)
 	}
@@ -2166,6 +2166,46 @@ func decodeVersionID(versionID string) ([]byte, error) {
 
 	version, err := hex.DecodeString(versionID)
 	return version, err
+}
+
+// nullVersionID is the version ID S3 uses for an object's unversioned version.
+const nullVersionID = "null"
+
+// resolveVersionID returns the stream version that versionID names. The null version is an
+// object's latest version unless a versioned version is newer, so it can be found only while it
+// is the latest version; without a version ID, the object layer addresses that latest version.
+func (layer *gatewayLayer) resolveVersionID(ctx context.Context, project *uplink.Project, bucket, object, versionID string) ([]byte, error) {
+	if versionID != nullVersionID {
+		return decodeVersionID(versionID)
+	}
+
+	info, err := versioned.StatObject(ctx, project, bucket, object, nil)
+	if err != nil {
+		return nil, err
+	}
+	if info.IsVersioned {
+		return nil, objectlayer.NotImplemented{Message: "the null version of an object with a newer version"}
+	}
+	return info.Version, nil
+}
+
+// resolveDeleteVersionID returns the stream version that deleting versionID removes. A bucket
+// that was never versioned has only the null version, so deleting without a version removes it.
+// A bucket that has been versioned keeps the null version under newer versions, whose version ID
+// the object layer doesn't expose.
+func (layer *gatewayLayer) resolveDeleteVersionID(ctx context.Context, bucketName, versionID string) ([]byte, error) {
+	if versionID != nullVersionID {
+		return decodeVersionID(versionID)
+	}
+
+	versioning, err := layer.GetBucketVersioning(ctx, bucketName)
+	if err != nil {
+		return nil, err
+	}
+	if versioning.Status != "" {
+		return nil, objectlayer.NotImplemented{Message: "deleting the null version of a bucket with versioning"}
+	}
+	return nil, nil
 }
 
 func encodeVersionID(version []byte) string {

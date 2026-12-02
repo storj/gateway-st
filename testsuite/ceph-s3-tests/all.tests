@@ -582,9 +582,9 @@ s3tests_boto3/functional/test_s3.py::test_ranged_request_empty_object
 s3tests_boto3/functional/test_s3.py::test_versioning_bucket_create_suspend
 s3tests_boto3/functional/test_s3.py::test_versioning_obj_create_read_remove
 s3tests_boto3/functional/test_s3.py::test_versioning_obj_create_read_remove_head
-# s3tests_boto3/functional/test_s3.py::test_versioning_obj_plain_null_version_removal
-# s3tests_boto3/functional/test_s3.py::test_versioning_obj_plain_null_version_overwrite
-# s3tests_boto3/functional/test_s3.py::test_versioning_obj_plain_null_version_overwrite_suspended
+# (null version) s3tests_boto3/functional/test_s3.py::test_versioning_obj_plain_null_version_removal
+# (null version) s3tests_boto3/functional/test_s3.py::test_versioning_obj_plain_null_version_overwrite
+# (null version) s3tests_boto3/functional/test_s3.py::test_versioning_obj_plain_null_version_overwrite_suspended
 s3tests_boto3/functional/test_s3.py::test_versioning_obj_suspend_versions
 # s3tests_boto3/functional/test_s3.py::test_versioning_obj_suspended_copy
 s3tests_boto3/functional/test_s3.py::test_versioning_obj_create_versions_remove_all
