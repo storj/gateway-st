@@ -68,6 +68,13 @@ func TestObjectLayerErrorMessages(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, resp.HTTPStatusCode)
 	require.Equal(t, "InvalidArgument", resp.Code)
 	require.Equal(t, "partID is out of range", resp.Description)
+
+	checksumTypeMismatch := objectlayer.ChecksumTypeMismatch{Upload: objectlayer.ChecksumTypeComposite}
+	resp, ok = errToResponse(checksumTypeMismatch)
+	require.True(t, ok)
+	require.Equal(t, http.StatusBadRequest, resp.HTTPStatusCode)
+	require.Equal(t, "BadDigest", resp.Code)
+	require.Equal(t, checksumTypeMismatch.Error(), resp.Description)
 }
 
 func TestAwsigErrToCode(t *testing.T) {

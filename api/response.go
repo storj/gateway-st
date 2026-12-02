@@ -325,7 +325,7 @@ func checksumErrorResponse(err error) (apierr.Response, bool) {
 	case errors.As(err, &missingPart):
 		code, description = "InvalidRequest", missingPart.Error()
 	case errors.As(err, &typeMismatch):
-		code, description = "InvalidRequest", typeMismatch.Error()
+		code, description = "BadDigest", typeMismatch.Error()
 	case errors.As(err, &partMismatch):
 		code, description = "BadDigest", partMismatch.Error()
 	case errors.As(err, &mismatch):
