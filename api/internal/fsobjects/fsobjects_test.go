@@ -117,8 +117,10 @@ func TestVersioning(t *testing.T) {
 	// With versioning, writes and deletes add versions, newest first.
 	require.NoError(t, layer.SetBucketVersioning(ctx, "bucket", &objectlayer.Versioning{Status: objectlayer.VersioningEnabled}))
 	v1 := put(t, layer, "bucket", "key", objectlayer.ObjectOptions{})
-	_, err = layer.GetObjectInfo(ctx, "bucket", "key", objectlayer.ObjectOptions{VersionID: "null"})
-	require.ErrorAs(t, err, new(objectlayer.NotImplemented))
+	// The null version stays addressable under the newer version.
+	info, err = layer.GetObjectInfo(ctx, "bucket", "key", objectlayer.ObjectOptions{VersionID: "null"})
+	require.NoError(t, err)
+	require.Equal(t, unversioned.VersionID, info.VersionID)
 	marker, err := layer.DeleteObject(ctx, "bucket", "key", objectlayer.ObjectOptions{})
 	require.NoError(t, err)
 	require.True(t, marker.DeleteMarker)

@@ -370,9 +370,10 @@ func (l *Layer) readVersion(bucket, key, versionID string) (objectMeta, int, err
 		return objectMeta{}, 0, err
 	}
 	if versionID == nullVersionID {
-		versionID, err = nullVersion(meta)
-		if err != nil {
-			return objectMeta{}, 0, err
+		var ok bool
+		versionID, ok = nullVersion(meta)
+		if !ok {
+			return objectMeta{}, 0, objectlayer.VersionNotFound{Bucket: bucket, Object: key, VersionID: nullVersionID}
 		}
 	}
 	i := 0
@@ -391,14 +392,15 @@ func (l *Layer) readVersion(bucket, key, versionID string) (objectMeta, int, err
 	return meta, i, nil
 }
 
-// nullVersion returns the version ID of meta's null version, which is the version written while
-// versioning was off. It's meta's latest version unless a versioned version is newer, so the
-// layer can find it only then.
-func nullVersion(meta objectMeta) (string, error) {
-	if len(meta.Versions) == 0 || meta.Versions[0].Versioned || meta.Versions[0].DeleteMarker {
-		return "", objectlayer.NotImplemented{Message: "the null version of an object with a newer version"}
+// nullVersion returns the version ID of meta's null version, the version written while versioning
+// was off, and whether it exists.
+func nullVersion(meta objectMeta) (string, bool) {
+	for _, version := range meta.Versions {
+		if !version.Versioned {
+			return version.VersionID, true
+		}
 	}
-	return meta.Versions[0].VersionID, nil
+	return "", false
 }
 
 // readUpload returns the upload's metadata. The caller must hold l.mu.
@@ -1147,10 +1149,11 @@ func (l *Layer) deleteObject(bucket, object, versionID string, bypassGovernance 
 	if err != nil {
 		return deleted{}, err
 	}
-	if versionID == nullVersionID && len(meta.Versions) > 0 {
-		versionID, err = nullVersion(meta)
-		if err != nil {
-			return deleted{}, err
+	if versionID == nullVersionID {
+		var ok bool
+		versionID, ok = nullVersion(meta)
+		if !ok {
+			return deleted{}, nil
 		}
 	}
 
