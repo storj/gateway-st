@@ -38,6 +38,10 @@ const (
 	// maxKeysLimit and maxUploadsLimit are miniogw's default listing limits.
 	maxKeysLimit    = 1000
 	maxUploadsLimit = 1000
+
+	// nullVersionID is the version ID S3 uses for an object's unversioned version.
+	nullVersionID = "null"
+
 	// minPartSize is miniogw's default minimum size of a part other than the last one.
 	minPartSize = 5 << 20
 
@@ -365,6 +369,13 @@ func (l *Layer) readVersion(bucket, key, versionID string) (objectMeta, int, err
 	if err != nil {
 		return objectMeta{}, 0, err
 	}
+	if versionID == nullVersionID {
+		var ok bool
+		versionID, ok = nullVersion(meta)
+		if !ok {
+			return objectMeta{}, 0, objectlayer.VersionNotFound{Bucket: bucket, Object: key, VersionID: nullVersionID}
+		}
+	}
 	i := 0
 	if versionID != "" {
 		i = slices.IndexFunc(meta.Versions, func(v versionMeta) bool { return v.VersionID == versionID })
@@ -379,6 +390,17 @@ func (l *Layer) readVersion(bucket, key, versionID string) (objectMeta, int, err
 		return objectMeta{}, 0, objectlayer.MethodNotAllowed{Bucket: bucket, Object: key}
 	}
 	return meta, i, nil
+}
+
+// nullVersion returns the version ID of meta's null version, the version written while versioning
+// was off, and whether it exists.
+func nullVersion(meta objectMeta) (string, bool) {
+	for _, version := range meta.Versions {
+		if !version.Versioned {
+			return version.VersionID, true
+		}
+	}
+	return "", false
 }
 
 // readUpload returns the upload's metadata. The caller must hold l.mu.
@@ -1127,6 +1149,13 @@ func (l *Layer) deleteObject(bucket, object, versionID string, bypassGovernance 
 	if err != nil {
 		return deleted{}, err
 	}
+	if versionID == nullVersionID {
+		var ok bool
+		versionID, ok = nullVersion(meta)
+		if !ok {
+			return deleted{}, nil
+		}
+	}
 
 	if versionID != "" || bucketMeta.Versioning == "" {
 		i := 0
@@ -1196,6 +1225,12 @@ func (l *Layer) DeleteObjects(ctx context.Context, bucket string, objects []obje
 		if result.marker != nil {
 			deletedObject.DeleteMarker = true
 			deletedObject.DeleteMarkerVersionID = result.marker.VersionID
+		}
+		if object.VersionID == nullVersionID {
+			deletedObject.VersionID = nullVersionID
+			if deletedObject.DeleteMarker {
+				deletedObject.DeleteMarkerVersionID = nullVersionID
+			}
 		}
 		deletedObjects = append(deletedObjects, deletedObject)
 	}

@@ -9,6 +9,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"net/http"
 	"slices"
 	"sort"
 	"strings"
@@ -619,6 +620,104 @@ func TestVersioning(t *testing.T) {
 			require.NotEmpty(t, aws.ToString(copyInfo.VersionId))
 			require.NotEqual(t, aws.ToString(info.VersionId), aws.ToString(copyInfo.VersionId))
 		})
+	})
+}
+
+// TestNullVersion checks that the null version, which S3 addresses with versionId=null, can be
+// read and copied while it's the object's latest version, and deleted while the bucket has never
+// been versioned.
+func TestNullVersion(t *testing.T) {
+	runIntegrationTest(t, testplanet.Config{
+		SatelliteCount: 1, StorageNodeCount: 4, UplinkCount: 1,
+	}, func(ctx *testcontext.Context, t *testing.T, planet *testplanet.Planet, gw *testGateway) {
+		client := gw.client(t)
+		bucket := testrand.BucketName()
+		require.NoError(t, createBucket(ctx, client, bucket, false, false))
+
+		// A bucket that was never versioned has one unversioned version, which S3 calls the null
+		// version.
+		nullContent := testrand.Bytes(5 * memory.KiB)
+		_, err := putObject(ctx, client, bucket, "objectA", bytes.NewReader(nullContent))
+		require.NoError(t, err)
+
+		got, err := getObjectData(ctx, client, bucket, "objectA", "null")
+		require.NoError(t, err)
+		require.Equal(t, nullContent, got)
+
+		// Deleting the null version of a bucket that was never versioned removes the object.
+		require.NoError(t, deleteObject(ctx, client, bucket, "objectA", "null"))
+		_, err = getObjectData(ctx, client, bucket, "objectA", "")
+		requireS3Error(t, err, http.StatusNotFound, "NoSuchKey")
+		_, err = getObjectData(ctx, client, bucket, "objectA", "null")
+		require.Equal(t, http.StatusNotFound, statusCode(err))
+
+		// Enabling versioning keeps the object as the null version.
+		nullContent = testrand.Bytes(5 * memory.KiB)
+		_, err = putObject(ctx, client, bucket, "objectB", bytes.NewReader(nullContent))
+		require.NoError(t, err)
+		require.NoError(t, putBucketVersioning(ctx, client, bucket, types.BucketVersioningStatusEnabled))
+		got, err = getObjectData(ctx, client, bucket, "objectB", "null")
+		require.NoError(t, err)
+		require.Equal(t, nullContent, got)
+
+		// A copy source can name it.
+		_, err = copyObject(ctx, client, bucket, "objectB", "null", bucket, "objectB-copy")
+		require.NoError(t, err)
+		got, err = getObjectData(ctx, client, bucket, "objectB-copy", "")
+		require.NoError(t, err)
+		require.Equal(t, nullContent, got)
+
+		// A bucket that has been versioned still names its null version, even under a newer
+		// version.
+		newContent := testrand.Bytes(5 * memory.KiB)
+		_, err = putObject(ctx, client, bucket, "objectB", bytes.NewReader(newContent))
+		require.NoError(t, err)
+
+		got, err = getObjectData(ctx, client, bucket, "objectB", "null")
+		require.NoError(t, err)
+		require.Equal(t, nullContent, got)
+		got, err = getObjectData(ctx, client, bucket, "objectB", "")
+		require.NoError(t, err)
+		require.Equal(t, newContent, got)
+
+		// Deleting the null version leaves the newer version.
+		require.NoError(t, deleteObject(ctx, client, bucket, "objectB", "null"))
+		_, err = getObjectData(ctx, client, bucket, "objectB", "null")
+		require.Equal(t, http.StatusNotFound, statusCode(err))
+		got, err = getObjectData(ctx, client, bucket, "objectB", "")
+		require.NoError(t, err)
+		require.Equal(t, newContent, got)
+
+		// Deleting an already deleted null version changes nothing.
+		require.NoError(t, deleteObject(ctx, client, bucket, "objectB", "null"))
+
+		// Deleting the null version of a bucket that has been versioned removes it, even while it
+		// is the latest version.
+		require.NoError(t, putBucketVersioning(ctx, client, bucket, types.BucketVersioningStatusSuspended))
+		_, err = putObject(ctx, client, bucket, "objectD", bytes.NewReader(nullContent))
+		require.NoError(t, err)
+		require.NoError(t, putBucketVersioning(ctx, client, bucket, types.BucketVersioningStatusEnabled))
+		require.NoError(t, deleteObject(ctx, client, bucket, "objectD", "null"))
+		_, err = getObjectData(ctx, client, bucket, "objectD", "")
+		requireS3Error(t, err, http.StatusNotFound, "NoSuchKey")
+
+		// A null delete marker under a newer version is addressable and deletable too.
+		require.NoError(t, putBucketVersioning(ctx, client, bucket, types.BucketVersioningStatusSuspended))
+		_, err = putObject(ctx, client, bucket, "objectC", bytes.NewReader(testrand.Bytes(5*memory.KiB)))
+		require.NoError(t, err)
+		require.NoError(t, deleteObject(ctx, client, bucket, "objectC", ""))
+		require.NoError(t, putBucketVersioning(ctx, client, bucket, types.BucketVersioningStatusEnabled))
+		topContent := testrand.Bytes(5 * memory.KiB)
+		_, err = putObject(ctx, client, bucket, "objectC", bytes.NewReader(topContent))
+		require.NoError(t, err)
+
+		_, err = getObjectData(ctx, client, bucket, "objectC", "null")
+		requireS3Error(t, err, http.StatusMethodNotAllowed, "MethodNotAllowed")
+
+		require.NoError(t, deleteObject(ctx, client, bucket, "objectC", "null"))
+		got, err = getObjectData(ctx, client, bucket, "objectC", "")
+		require.NoError(t, err)
+		require.Equal(t, topContent, got)
 	})
 }
 
