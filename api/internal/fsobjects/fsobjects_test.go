@@ -109,9 +109,18 @@ func TestVersioning(t *testing.T) {
 	ids, _ := versionIDs()
 	require.Equal(t, []string{unversioned.VersionID}, ids)
 
+	// The null version is addressable while it's the latest version.
+	info, err := layer.GetObjectInfo(ctx, "bucket", "key", objectlayer.ObjectOptions{VersionID: "null"})
+	require.NoError(t, err)
+	require.Equal(t, unversioned.VersionID, info.VersionID)
+
 	// With versioning, writes and deletes add versions, newest first.
 	require.NoError(t, layer.SetBucketVersioning(ctx, "bucket", &objectlayer.Versioning{Status: objectlayer.VersioningEnabled}))
 	v1 := put(t, layer, "bucket", "key", objectlayer.ObjectOptions{})
+	// The null version stays addressable under the newer version.
+	info, err = layer.GetObjectInfo(ctx, "bucket", "key", objectlayer.ObjectOptions{VersionID: "null"})
+	require.NoError(t, err)
+	require.Equal(t, unversioned.VersionID, info.VersionID)
 	marker, err := layer.DeleteObject(ctx, "bucket", "key", objectlayer.ObjectOptions{})
 	require.NoError(t, err)
 	require.True(t, marker.DeleteMarker)
@@ -123,7 +132,7 @@ func TestVersioning(t *testing.T) {
 	require.ErrorAs(t, err, new(objectlayer.ObjectNotFound))
 	_, err = layer.GetObjectInfo(ctx, "bucket", "key", objectlayer.ObjectOptions{VersionID: marker.VersionID})
 	require.ErrorAs(t, err, new(objectlayer.MethodNotAllowed))
-	info, err := layer.GetObjectInfo(ctx, "bucket", "key", objectlayer.ObjectOptions{VersionID: v1.VersionID})
+	info, err = layer.GetObjectInfo(ctx, "bucket", "key", objectlayer.ObjectOptions{VersionID: v1.VersionID})
 	require.NoError(t, err)
 	require.False(t, info.IsLatest)
 	listed, err := layer.ListObjectsV2(ctx, "bucket", "", "", "", 1000, false, "")

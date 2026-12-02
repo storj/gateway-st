@@ -80,11 +80,6 @@ func (layer *gatewayLayer) CopyObjectPart(
 		}
 	}
 
-	srcVersion, err := decodeVersionID(srcOpts.VersionID)
-	if err != nil {
-		return objectlayer.PartInfo{}, ConvertError(err, srcBucket, srcObject)
-	}
-
 	if partID < 1 || partID > 10000 {
 		return objectlayer.PartInfo{}, objectlayer.InvalidArgument{
 			Bucket: destBucket,
@@ -101,6 +96,11 @@ func (layer *gatewayLayer) CopyObjectPart(
 	}
 
 	project := credentials.Project
+
+	srcVersion, err := layer.resolveVersionID(ctx, project, srcBucket, srcObject, srcOpts.VersionID)
+	if err != nil {
+		return objectlayer.PartInfo{}, ConvertError(err, srcBucket, srcObject)
+	}
 
 	// telemetry
 
