@@ -726,10 +726,13 @@ func TestMultipartUploadChecksums(t *testing.T) {
 				return objectlayer.NewMultipartUploadResult{UploadID: "id"}, nil
 			},
 		}
+
+		// Like S3, the requested algorithm and type are echoed even though the layer stores no
+		// checksums.
 		resp := serve(t, withoutChecksums, http.MethodPost, "/bucket/key?uploads", http.Header{"X-Amz-Checksum-Algorithm": {"CRC32"}}, nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
-		require.Empty(t, resp.Header.Get("X-Amz-Checksum-Algorithm"))
-		require.Empty(t, resp.Header.Get("X-Amz-Checksum-Type"))
+		require.Equal(t, "CRC32", resp.Header.Get("X-Amz-Checksum-Algorithm"))
+		require.Equal(t, "COMPOSITE", resp.Header.Get("X-Amz-Checksum-Type"))
 	})
 
 	t.Run("full object", func(t *testing.T) {

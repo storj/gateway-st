@@ -452,3 +452,47 @@ func pickChecksum(algorithm types.ChecksumAlgorithm, crc32, crc32c, crc64nvme, s
 		types.ChecksumAlgorithmSha256:    sha256,
 	}[algorithm])
 }
+
+// TestMultipartChecksumDeclaration checks that CreateMultipartUpload confirms the checksum
+// algorithm and type that the request declares, even when the deployment doesn't store checksums,
+// like S3.
+func TestMultipartChecksumDeclaration(t *testing.T) {
+	runIntegrationTest(t, testplanet.Config{
+		SatelliteCount: 1, StorageNodeCount: 4, UplinkCount: 1,
+	}, func(ctx *testcontext.Context, t *testing.T, planet *testplanet.Planet, gw *testGateway) {
+		client := gw.client(t)
+		bucket := testrand.BucketName()
+		require.NoError(t, createBucket(ctx, client, bucket, false, false))
+
+		for _, test := range []struct {
+			name             string
+			algorithm        types.ChecksumAlgorithm
+			checksumType     types.ChecksumType
+			wantChecksumType types.ChecksumType
+		}{
+			{"composite", types.ChecksumAlgorithmSha256, "", types.ChecksumTypeComposite},
+			{"full object", types.ChecksumAlgorithmCrc32, types.ChecksumTypeFullObject, types.ChecksumTypeFullObject},
+			{"CRC64NVME", types.ChecksumAlgorithmCrc64nvme, "", types.ChecksumTypeFullObject},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				key := testrand.BucketName()
+				create, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
+					Bucket: new(bucket), Key: new(key),
+					ChecksumAlgorithm: test.algorithm, ChecksumType: test.checksumType,
+				}, withoutChecksum)
+				require.NoError(t, err)
+
+				if gw.kind == apiGateway {
+					assert.Equal(t, test.algorithm, create.ChecksumAlgorithm)
+					assert.Equal(t, test.wantChecksumType, create.ChecksumType)
+				}
+				// The minio handlers get this with storj/minio's multipart checksum echo.
+
+				_, err = client.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{
+					Bucket: new(bucket), Key: new(key), UploadId: create.UploadId,
+				})
+				require.NoError(t, err)
+			})
+		}
+	})
+}

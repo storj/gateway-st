@@ -2208,8 +2208,13 @@ func (api *API) CreateMultipartUploadHandler(w http.ResponseWriter, r *http.Requ
 		api.writeErrorResponse(w, r, err)
 		return
 	}
-	// Like S3, the requested algorithm and type are returned, and not a default one.
-	if checksum := upload.Checksum; checksum.Algorithm != objectlayer.ChecksumAlgorithmNone && !checksum.Default {
+	// Like S3, the requested algorithm and type are returned, and not a default one. A
+	// deployment that doesn't store checksums still confirms the request.
+	checksum := upload.Checksum
+	if checksum.Algorithm == objectlayer.ChecksumAlgorithmNone {
+		checksum = objectlayer.NewUploadChecksum(checksumAlgorithm, requestedType, objectlayer.ChecksumAlgorithmNone)
+	}
+	if checksum.Algorithm != objectlayer.ChecksumAlgorithmNone && !checksum.Default {
 		w.Header().Set(xhttp.AmzChecksumAlgorithm, checksum.Algorithm.String())
 		w.Header().Set(xhttp.AmzChecksumType, checksumType(checksum))
 	}
