@@ -275,13 +275,34 @@ func (layer *gatewayLayer) MakeBucketWithLocation(ctx context.Context, name stri
 		return err
 	}
 
-	_, err = bucket.CreateBucketWithObjectLock(ctx, project, bucket.CreateBucketWithObjectLockParams{
+	params := bucket.CreateBucketWithObjectLockParams{
 		Name:              name,
 		Placement:         opts.Location,
 		ObjectLockEnabled: opts.LockEnabled,
-	})
+	}
+	_, err = bucket.CreateBucketWithObjectLock(ctx, project, params)
+	if err != nil && errors.Is(err, bucket.ErrInvalidPlacement) && legacyBucketLocation(opts.Location) {
+		// A location is an S3 region name to most clients and doesn't have to name a Storj
+		// placement. Create the bucket in the project's default placement rather than refuse a
+		// location that names no placement, like a client that sends no location.
+		params.Placement = ""
+		_, err = bucket.CreateBucketWithObjectLock(ctx, project, params)
+	}
 
 	return ConvertError(err, name, "")
+}
+
+// legacyBucketLocations are the location constraints that S3 clients use as region names and that
+// don't name a placement on every satellite. A bucket requested with one is created in the
+// project's default placement when the satellite has no such placement, like one requested
+// without a location.
+var legacyBucketLocations = map[string]bool{
+	"global": true,
+	"storj":  true,
+}
+
+func legacyBucketLocation(location string) bool {
+	return legacyBucketLocations[strings.ToLower(strings.TrimSpace(location))]
 }
 
 func (layer *gatewayLayer) GetBucketInfo(ctx context.Context, bucketName string) (bucketInfo objectlayer.BucketInfo, err error) {

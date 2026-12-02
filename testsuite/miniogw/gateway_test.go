@@ -59,6 +59,8 @@ const (
 	testBucket      = "test-bucket"
 	testBucketB     = "test-bucket-b"
 	testBucketC     = "test-bucket-c"
+	testBucketD     = "test-bucket-d"
+	testBucketE     = "test-bucket-e"
 	testFile        = "test-file"
 	testFile2       = "test-file-2"
 	testFile3       = "test-file-3"
@@ -160,6 +162,23 @@ func TestCreateBucketWithCustomPlacement(t *testing.T) {
 			Location: "EU",
 		})
 		require.ErrorIs(t, err, minioErr(miniogw.ErrBucketInvalidPlacement))
+
+		// A location that names no placement, like a region a client was configured with, creates
+		// the bucket in the project's default placement.
+		for _, location := range []string{"storj", "global"} {
+			bucketName := testBucketD
+			if location == "global" {
+				bucketName = testBucketE
+			}
+			err = layer.MakeBucketWithLocation(ctx, bucketName, minio.BucketOptions{
+				Location: location,
+			})
+			require.NoError(t, err, location)
+
+			placement, err = bucketsDB.GetBucketPlacement(ctx, []byte(bucketName), projectID)
+			require.NoError(t, err, location)
+			require.Equal(t, storj.DefaultPlacement, placement, location)
+		}
 
 		// disable self-serve placement
 		planet.Satellites[0].API.Metainfo.Endpoint.TestSelfServePlacementEnabled(false)
