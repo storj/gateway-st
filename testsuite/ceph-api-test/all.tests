@@ -447,13 +447,13 @@ s3tests/functional/test_s3.py::test_object_copy_versioned_url_encoding
 s3tests/functional/test_s3.py::test_object_copy_versioning_multipart_upload
 #(matches S3) s3tests/functional/test_s3.py::test_multipart_upload_empty
 s3tests/functional/test_s3.py::test_multipart_upload_complete_without_create
-#(todo: NoSuchUpload on complete) s3tests/functional/test_s3.py::test_multipart_upload_small
+s3tests/functional/test_s3.py::test_multipart_upload_small
 s3tests/functional/test_s3.py::test_multipart_copy_small
 #(matches S3) s3tests/functional/test_s3.py::test_multipart_copy_invalid_range
 s3tests/functional/test_s3.py::test_multipart_copy_improper_range
 s3tests/functional/test_s3.py::test_multipart_copy_without_range
 s3tests/functional/test_s3.py::test_multipart_copy_special_names
-#(todo: NoSuchUpload on complete) s3tests/functional/test_s3.py::test_multipart_upload
+s3tests/functional/test_s3.py::test_multipart_upload
 s3tests/functional/test_s3.py::test_multipart_copy_versioned
 s3tests/functional/test_s3.py::test_multipart_upload_resend_part
 s3tests/functional/test_s3.py::test_multipart_upload_multiple_sizes
@@ -774,7 +774,7 @@ s3tests/functional/test_s3.py::test_get_bucket_policy_status
 #(checksums) s3tests/functional/test_s3.py::test_object_checksum_md5
 #(matches S3: a malformed checksum is InvalidRequest, not BadDigest) s3tests/functional/test_s3.py::test_object_checksum_crc64nvme
 #(matches S3: a malformed checksum is InvalidRequest, not BadDigest) s3tests/functional/test_s3.py::test_multipart_checksum_sha256
-#(todo: NoSuchUpload on complete) s3tests/functional/test_s3.py::test_multipart_reupload_checksum_and_etag
+s3tests/functional/test_s3.py::test_multipart_reupload_checksum_and_etag
 #(matches S3: GetObjectAttributes leaves the part count off composite checksums) s3tests/functional/test_s3.py::test_multipart_use_cksum_helper_sha256
 #(matches S3: a full object checksum on completion needs the FULL_OBJECT type) s3tests/functional/test_s3.py::test_multipart_use_cksum_helper_crc64nvme
 #(matches S3: a full object checksum on completion needs the FULL_OBJECT type) s3tests/functional/test_s3.py::test_multipart_use_cksum_helper_crc32

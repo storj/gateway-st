@@ -156,6 +156,59 @@ func TestUploadDownload(t *testing.T) {
 	})
 }
 
+// TestCompleteMultipartUploadRetry checks that completing an upload again with the same parts
+// succeeds, which clients rely on when the response to the first completion is lost.
+func TestCompleteMultipartUploadRetry(t *testing.T) {
+	runIntegrationTest(t, testplanet.Config{
+		SatelliteCount: 1, StorageNodeCount: 1, UplinkCount: 1,
+	}, func(ctx *testcontext.Context, t *testing.T, planet *testplanet.Planet, gw *testGateway) {
+		client := gw.client(t)
+		bucket := testrand.BucketName()
+		require.NoError(t, createBucket(ctx, client, bucket, false, false))
+
+		key := "retried"
+		created, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: new(bucket), Key: new(key)})
+		require.NoError(t, err)
+
+		// Every part but the last needs the minimum part size.
+		var completed []types.CompletedPart
+		for i, data := range [][]byte{testrand.Bytes(5 * memory.MiB), testrand.BytesInt(100)} {
+			partNumber := int32(i + 1)
+			part, err := client.UploadPart(ctx, &s3.UploadPartInput{
+				Bucket:     new(bucket),
+				Key:        new(key),
+				UploadId:   created.UploadId,
+				PartNumber: new(partNumber),
+				Body:       bytes.NewReader(data),
+			})
+			require.NoError(t, err)
+			completed = append(completed, types.CompletedPart{ETag: part.ETag, PartNumber: new(partNumber)})
+		}
+
+		completeUpload := func(parts []types.CompletedPart) (*s3.CompleteMultipartUploadOutput, error) {
+			return client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
+				Bucket:          new(bucket),
+				Key:             new(key),
+				UploadId:        created.UploadId,
+				MultipartUpload: &types.CompletedMultipartUpload{Parts: parts},
+			})
+		}
+
+		first, err := completeUpload(completed)
+		require.NoError(t, err)
+
+		// The satellite forgets the upload once it commits it, so the retry is answered from the
+		// object that the parts complete.
+		second, err := completeUpload(completed)
+		require.NoError(t, err)
+		require.Equal(t, aws.ToString(first.ETag), aws.ToString(second.ETag))
+
+		// A completion with parts the object doesn't have is still NoSuchUpload.
+		_, err = completeUpload(completed[:1])
+		requireS3Error(t, err, http.StatusNotFound, "NoSuchUpload")
+	})
+}
+
 // TestWebsite tests the gateway binary's static website hosting, and that it sets its user agent on
 // the buckets it creates.
 func TestWebsite(t *testing.T) {

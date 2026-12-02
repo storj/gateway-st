@@ -470,6 +470,12 @@ func (layer *gatewayLayer) CompleteMultipartUpload(ctx context.Context, bucket, 
 	userData, err := versioned.GetUploadMetadata(ctx, project, bucket, object, uploadID)
 	if err != nil {
 		if errors.Is(err, uplink.ErrObjectNotFound) {
+			// The satellite forgets an upload once it commits it, so a
+			// completion retried after its response was lost has no upload to
+			// find. The object may still show that it succeeded.
+			if info, ok := layer.completedUploadObject(ctx, project, bucket, object, uploadedParts); ok {
+				return info, nil
+			}
 			return objectlayer.ObjectInfo{}, objectlayer.InvalidUploadID{Bucket: bucket, Object: object, UploadID: uploadID}
 		}
 		return objectlayer.ObjectInfo{}, convertMultipartError(err, bucket, object, uploadID)
@@ -566,6 +572,18 @@ func (layer *gatewayLayer) CompleteMultipartUpload(ctx context.Context, bucket, 
 	}
 
 	return layer.minioVersionedObjectInfo(bucket, obj), nil
+}
+
+// completedUploadObject returns the object that completing an upload with parts
+// creates, if the object's current version is it. A completion that is retried
+// after its response was lost has no upload to find, and the ETag that the
+// request's parts compute is the only evidence that it already succeeded.
+func (layer *gatewayLayer) completedUploadObject(ctx context.Context, project *uplink.Project, bucket, object string, parts []objectlayer.CompletePart) (objectlayer.ObjectInfo, bool) {
+	info, err := versioned.StatObject(ctx, project, bucket, object, nil)
+	if err != nil || string(info.ETag) != objectlayer.MultipartETag(parts) {
+		return objectlayer.ObjectInfo{}, false
+	}
+	return layer.minioVersionedObjectInfo(bucket, info), true
 }
 
 func minioMultipartInfo(bucket string, object *uplink.UploadInfo) objectlayer.MultipartInfo {
