@@ -1460,14 +1460,17 @@ func evaluatePreconditions(objInfo objectlayer.ObjectInfo, h http.Header, ifMatc
 	return 0
 }
 
-// setDeleteMarkerHeaders sets the headers that S3 sends with the error for a read of a version that
-// is a delete marker, which the object layer reports as objectlayer.MethodNotAllowed.
-//
-// TODO: S3 also sends x-amz-delete-marker with the 404 for a read without a version ID when the
-// latest version is a delete marker (ceph's test_delete_marker_versioned and
-// test_delete_marker_suspended), but the object layer reports that as a missing object.
+// setDeleteMarkerHeaders sets the headers that S3 sends with the error for a read of a delete
+// marker. A versioned read reports the marker as objectlayer.MethodNotAllowed. A read without a
+// version ID whose latest version is a delete marker reports a missing object, whose VersionID
+// names the marker when the object layer knows it.
 func setDeleteMarkerHeaders(w http.ResponseWriter, err error, versionID string) {
-	if versionID != "" && errors.As(err, new(objectlayer.MethodNotAllowed)) {
+	var notFound objectlayer.ObjectNotFound
+	switch {
+	case errors.As(err, &notFound) && notFound.VersionID != "":
+		w.Header().Set(xhttp.AmzDeleteMarker, "true")
+		w.Header()[xhttp.AmzVersionID] = []string{notFound.VersionID}
+	case versionID != "" && errors.As(err, new(objectlayer.MethodNotAllowed)):
 		w.Header().Set(xhttp.AmzDeleteMarker, "true")
 		w.Header()[xhttp.AmzVersionID] = []string{versionID}
 		w.Header().Set("Allow", http.MethodDelete)
