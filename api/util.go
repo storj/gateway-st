@@ -81,18 +81,18 @@ func extractVersionID(v url.Values) (string, error) {
 	if versionID == "" {
 		return "", apierr.CodeEmptyVersionID
 	}
-	if err := validateVersionID(versionID); err != nil {
-		return "", err
+	// The null version is addressed by name, not by a stream version ID.
+	if versionID != nullVersionID {
+		if err := validateVersionID(versionID); err != nil {
+			return "", err
+		}
 	}
 	return versionID, nil
 }
 
 // validateVersionID checks that versionID is a version ID the object layer can address: hex that
-// decodes to a 16-byte stream version ID.
-//
-// TODO: "null" addresses the object without a version ID, which the object layer can't address.
-// Its latest version is only the same in buckets that were never versioned, so "null" is
-// rejected until the object layer can address it.
+// decodes to a 16-byte stream version ID. The null version has no such ID and is resolved by the
+// object layer from the object's latest version.
 func validateVersionID(versionID string) error {
 	if versionID == nullVersionID {
 		return apierr.CodeNotImplemented
