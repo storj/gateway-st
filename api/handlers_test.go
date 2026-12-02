@@ -1529,8 +1529,9 @@ func TestCopyObject(t *testing.T) {
 func TestUploadPartCopyRangeLikeS3(t *testing.T) {
 	const (
 		form = "<Code>InvalidArgument</Code><Message>The x-amz-copy-source-range value must be of the form bytes=first-last where first and last are the zero-based offsets of the first and last bytes to copy</Message>"
-		size = "<Code>InvalidArgument</Code><Message>Range specified is not valid for source object of size: 10</Message>"
-		past = "<Code>InvalidRequest</Code><Message>The specified copy range is invalid for the source object size</Message>"
+		// An unsatisfiable range is refused like the object layer refuses a read range, which S3
+		// reports with InvalidRange too.
+		unsatisfiable = "<Code>InvalidRange</Code><Message>The requested range is not satisfiable</Message>"
 	)
 
 	for _, tt := range []struct {
@@ -1558,16 +1559,16 @@ func TestUploadPartCopyRangeLikeS3(t *testing.T) {
 		{"bytes=0-9", ""},
 		{"bytes=00-01", ""},
 		{"bytes=9-9", ""},
-		{"bytes=0-10", size},
-		{"bytes=1-5368709120", size},
-		{"bytes=0-9223372036854775807", size},
-		{"bytes=10-10", size},
-		{"bytes=11-11", past},
-		{"bytes=11-12", past},
-		{"bytes=11-5368709121", past},
-		{"bytes=4294967296-4294967297", past},
-		{"bytes=5368709120-6442450944", past},
-		{"bytes=9223372036854775807-9223372036854775807", past},
+		{"bytes=0-10", unsatisfiable},
+		{"bytes=1-5368709120", unsatisfiable},
+		{"bytes=0-9223372036854775807", unsatisfiable},
+		{"bytes=10-10", unsatisfiable},
+		{"bytes=11-11", unsatisfiable},
+		{"bytes=11-12", unsatisfiable},
+		{"bytes=11-5368709121", unsatisfiable},
+		{"bytes=4294967296-4294967297", unsatisfiable},
+		{"bytes=5368709120-6442450944", unsatisfiable},
+		{"bytes=9223372036854775807-9223372036854775807", unsatisfiable},
 	} {
 		t.Run(tt.rangeStr, func(t *testing.T) {
 			objectAPI := singleObjectLayer(objectlayer.ObjectInfo{Bucket: "bucket", Name: "src", Size: 10, ETag: "etag"}, "")
@@ -1580,7 +1581,11 @@ func TestUploadPartCopyRangeLikeS3(t *testing.T) {
 				require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
 				return
 			}
-			require.Equal(t, http.StatusBadRequest, resp.StatusCode, resp.Body)
+			wantStatus := http.StatusBadRequest
+			if tt.want == unsatisfiable {
+				wantStatus = http.StatusRequestedRangeNotSatisfiable
+			}
+			require.Equal(t, wantStatus, resp.StatusCode, resp.Body)
 			require.Contains(t, resp.Body, tt.want)
 			require.NotContains(t, objectAPI.Calls(), "CopyObjectPart")
 		})
@@ -1598,7 +1603,8 @@ func TestUploadPartCopyRangeLikeS3(t *testing.T) {
 		objectAPI := singleObjectLayer(objectlayer.ObjectInfo{Bucket: "bucket", Name: "src", ETag: "etag"}, "")
 		header := http.Header{"X-Amz-Copy-Source": {"/bucket/src"}, "X-Amz-Copy-Source-Range": {"bytes=0-0"}}
 		resp := serve(t, objectAPI, http.MethodPut, "/bucket/dst?partNumber=1&uploadId=upload-id", header, nil)
-		require.Contains(t, resp.Body, "<Message>Range specified is not valid for source object of size: 0</Message>")
+		require.Equal(t, http.StatusRequestedRangeNotSatisfiable, resp.StatusCode, resp.Body)
+		require.Contains(t, resp.Body, unsatisfiable)
 	})
 }
 
@@ -1618,9 +1624,9 @@ func TestUploadPartCopy(t *testing.T) {
 		{name: "range", size: 10, rangeStr: "bytes=2-5", expStatus: http.StatusOK, expOffset: 2, expLength: 4},
 		{name: "range to last byte", size: 10, rangeStr: "bytes=0-9", expStatus: http.StatusOK, expLength: 10},
 		{name: "first after last", size: 10, rangeStr: "bytes=5-3", expStatus: http.StatusBadRequest, expCode: "InvalidArgument"},
-		{name: "end past source", size: 10, rangeStr: "bytes=0-10", expStatus: http.StatusBadRequest, expCode: "InvalidArgument"},
-		{name: "end overflows length", size: 10, rangeStr: "bytes=0-9223372036854775807", expStatus: http.StatusBadRequest, expCode: "InvalidArgument"},
-		{name: "huge start", size: 10, rangeStr: "bytes=9223372036854775806-9223372036854775807", expStatus: http.StatusBadRequest, expCode: "InvalidRequest"},
+		{name: "end past source", size: 10, rangeStr: "bytes=0-10", expStatus: http.StatusRequestedRangeNotSatisfiable, expCode: "InvalidRange"},
+		{name: "end overflows length", size: 10, rangeStr: "bytes=0-9223372036854775807", expStatus: http.StatusRequestedRangeNotSatisfiable, expCode: "InvalidRange"},
+		{name: "huge start", size: 10, rangeStr: "bytes=9223372036854775806-9223372036854775807", expStatus: http.StatusRequestedRangeNotSatisfiable, expCode: "InvalidRange"},
 		{name: "source too large", size: 6 * gib, expStatus: http.StatusBadRequest, expCode: "InvalidRequest"},
 		{name: "range too large", size: 6 * gib, rangeStr: fmt.Sprintf("bytes=0-%d", 5*gib), expStatus: http.StatusBadRequest, expCode: "InvalidRequest"},
 	} {

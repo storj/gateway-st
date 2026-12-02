@@ -26,7 +26,6 @@ import (
 	"encoding/base64"
 	"encoding/xml"
 	"errors"
-	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -474,16 +473,8 @@ func (api *API) UploadPartCopyHandler(w http.ResponseWriter, r *http.Request) {
 	startOffset, length := int64(0), srcInfo.Size
 	if rangeSpec != nil {
 		// Check the bounds before computing the length, so that it can't overflow.
-		switch {
-		case rangeSpec.Start > srcInfo.Size:
-			api.writeErrorResponse(w, r, apierr.CodeCopyRangeInvalidForSize)
-			return
-		case rangeSpec.End >= srcInfo.Size:
-			api.writeErrorResponse(w, r, apierr.Response{
-				Code:           "InvalidArgument",
-				Description:    fmt.Sprintf("Range specified is not valid for source object of size: %d", srcInfo.Size),
-				HTTPStatusCode: http.StatusBadRequest,
-			})
+		if rangeSpec.Start > srcInfo.Size || rangeSpec.End >= srcInfo.Size {
+			api.writeErrorResponse(w, r, apierr.CodeInvalidRange)
 			return
 		}
 		startOffset, length = rangeSpec.Start, rangeSpec.End-rangeSpec.Start+1
