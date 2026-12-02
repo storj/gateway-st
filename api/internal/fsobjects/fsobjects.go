@@ -358,8 +358,9 @@ func (l *Layer) removeVersions(bucket string, meta *objectMeta, remove func(vers
 // readVersion returns the metadata of a key's versions and the index of the version versionID,
 // or of the latest version if versionID is empty. The caller must hold l.mu.
 //
-// Like in Storj, a key whose latest version is a delete marker isn't found, and addressing a
-// delete marker by its version ID isn't allowed.
+// A key whose latest version is a delete marker isn't found, and addressing a delete marker by
+// its version ID isn't allowed. The marker's version ID is reported with the former, so that the
+// handler can send S3's delete marker headers.
 func (l *Layer) readVersion(bucket, key, versionID string) (objectMeta, int, error) {
 	meta, err := l.readObject(bucket, key)
 	if err != nil {
@@ -374,7 +375,9 @@ func (l *Layer) readVersion(bucket, key, versionID string) (objectMeta, int, err
 	}
 	if meta.Versions[i].DeleteMarker {
 		if versionID == "" {
-			return objectMeta{}, 0, objectlayer.ObjectNotFound{Bucket: bucket, Object: key}
+			// The handler can send S3's delete marker headers when it knows which marker hides
+			// the object.
+			return objectMeta{}, 0, objectlayer.ObjectNotFound{Bucket: bucket, Object: key, VersionID: meta.Versions[i].VersionID}
 		}
 		return objectMeta{}, 0, objectlayer.MethodNotAllowed{Bucket: bucket, Object: key}
 	}

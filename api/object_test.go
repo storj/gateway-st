@@ -1466,3 +1466,26 @@ func TestWritesIgnoreIfMatch(t *testing.T) {
 	require.Contains(t, resp.Body, "<Deleted><Key>batch</Key></Deleted>")
 	require.Equal(t, http.StatusNotFound, serve(t, objectAPI, http.MethodHead, "/bucket/batch", nil, nil).StatusCode)
 }
+
+// TestDeleteMarkerHeaders checks that a versionless read of a key whose latest version is a
+// delete marker reports the marker, like S3.
+func TestDeleteMarkerHeaders(t *testing.T) {
+	objectAPI := fsobjects.New(t.TempDir())
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket", nil, nil).StatusCode)
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket?versioning", nil,
+		[]byte(`<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>`)).StatusCode)
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket/key", nil, []byte("data")).StatusCode)
+
+	del := serve(t, objectAPI, http.MethodDelete, "/bucket/key", nil, nil)
+	require.Equal(t, http.StatusNoContent, del.StatusCode, del.Body)
+	markerVersionID := del.Header.Get("X-Amz-Version-Id")
+	require.NotEmpty(t, markerVersionID)
+	require.Equal(t, "true", del.Header.Get("X-Amz-Delete-Marker"))
+
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		resp := serve(t, objectAPI, method, "/bucket/key", nil, nil)
+		require.Equal(t, http.StatusNotFound, resp.StatusCode, method)
+		require.Equal(t, "true", resp.Header.Get("X-Amz-Delete-Marker"), method)
+		require.Equal(t, markerVersionID, resp.Header.Get("X-Amz-Version-Id"), method)
+	}
+}

@@ -907,8 +907,8 @@ s3tests/functional/test_s3.py::test_get_versioned_object_attributes
 #(version id in unversioned bucket) s3tests/functional/test_s3.py::test_get_object_attributes
 s3tests/functional/test_s3.py::test_upload_part_copy_percent_encoded_key
 #(test expectation) s3tests/functional/test_s3.py::test_delete_marker_nonversioned
-#(todo: x-amz-delete-marker for a deleted key) s3tests/functional/test_s3.py::test_delete_marker_versioned
-#(todo: x-amz-delete-marker for a deleted key) s3tests/functional/test_s3.py::test_delete_marker_suspended
+s3tests/functional/test_s3.py::test_delete_marker_versioned
+s3tests/functional/test_s3.py::test_delete_marker_suspended
 #(lifecycle) s3tests/functional/test_s3.py::test_delete_marker_expiration
 #(conditional writes) s3tests/functional/test_s3.py::test_put_object_if_match
 #(conditional writes) s3tests/functional/test_s3.py::test_multipart_put_object_if_match
