@@ -1101,6 +1101,14 @@ func TestListBuckets(t *testing.T) {
 		listBuckets: func(context.Context) ([]objectlayer.BucketInfo, error) {
 			return []objectlayer.BucketInfo{{Name: "b2"}, {Name: "other"}, {Name: "b1"}, {Name: "b3"}}, nil
 		},
+		getBucketLocation: func(_ context.Context, bucket string) (string, error) {
+			return map[string]string{
+				"b1":    "global-1",
+				"b2":    "",
+				"b3":    "regional-1",
+				"other": "eu-west-1",
+			}[bucket], nil
+		},
 	}
 	list := func(query string) response {
 		resp := serve(t, objectAPI, http.MethodGet, "/?"+query, nil, nil)
@@ -1113,6 +1121,7 @@ func TestListBuckets(t *testing.T) {
 	require.Contains(t, resp.Body, "<Name>b1</Name>"+date+"</Bucket><Bucket><Name>b2</Name>"+date+"</Bucket><Bucket><Name>b3</Name>"+date+"</Bucket><Bucket><Name>other</Name>")
 	require.NotContains(t, resp.Body, "<ContinuationToken>")
 	require.NotContains(t, resp.Body, "<Prefix>")
+	require.NotContains(t, objectAPI.Calls(), "GetBucketLocation")
 
 	resp = list("prefix=b&max-buckets=2")
 	require.Contains(t, resp.Body, "<Buckets><Bucket><Name>b1</Name>"+date+"</Bucket><Bucket><Name>b2</Name>"+date+"</Bucket></Buckets>")
@@ -1123,11 +1132,18 @@ func TestListBuckets(t *testing.T) {
 	require.Contains(t, resp.Body, "<Buckets><Bucket><Name>b3</Name>"+date+"</Bucket></Buckets>")
 	require.NotContains(t, resp.Body, "<ContinuationToken>")
 
+	// A bucket without a location is in bucketRegion.
 	resp = list("bucket-region=us-east-1")
+	require.Contains(t, resp.Body, "<Name>b2</Name>")
+	require.NotContains(t, resp.Body, "<Name>b1</Name>")
+
+	resp = list("bucket-region=global-1")
 	require.Contains(t, resp.Body, "<Name>b1</Name>")
+	require.NotContains(t, resp.Body, "<Name>b2</Name>")
 
 	resp = list("bucket-region=eu-west-1")
-	require.NotContains(t, resp.Body, "<Bucket>")
+	require.Contains(t, resp.Body, "<Name>other</Name>")
+	require.NotContains(t, resp.Body, "<Name>b1</Name>")
 
 	for _, query := range []string{"max-buckets=0", "max-buckets=10001", "max-buckets=x", "continuation-token=%21"} {
 		resp := serve(t, objectAPI, http.MethodGet, "/?"+query, nil, nil)

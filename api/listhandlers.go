@@ -483,14 +483,31 @@ func (api *API) ListBucketsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Every bucket is taken to be in bucketRegion, so any other region matches none.
-	if region := values.Get("bucket-region"); region != "" && region != bucketRegion {
-		bucketInfos = nil
-	}
-
 	bucketInfos = slices.DeleteFunc(bucketInfos, func(b objectlayer.BucketInfo) bool {
 		return !strings.HasPrefix(b.Name, prefix) || b.Name <= startAfter
 	})
+
+	// A bucket's location is the placement it was created in, which can differ between buckets,
+	// so it is looked up for each bucket a region filter applies to. A bucket without a location
+	// is in bucketRegion.
+	if region := values.Get("bucket-region"); region != "" {
+		filtered := make([]objectlayer.BucketInfo, 0, len(bucketInfos))
+		for _, info := range bucketInfos {
+			location, err := api.objectAPI.GetBucketLocation(ctx, info.Name)
+			if err != nil {
+				api.writeErrorResponse(w, r, err)
+				return
+			}
+			if location == "" {
+				location = bucketRegion
+			}
+			if location == region {
+				filtered = append(filtered, info)
+			}
+		}
+		bucketInfos = filtered
+	}
+
 	slices.SortFunc(bucketInfos, func(a, b objectlayer.BucketInfo) int {
 		return strings.Compare(a.Name, b.Name)
 	})

@@ -63,8 +63,7 @@ const (
 
 	// bucketRegion is the region of a bucket whose placement has no location, which
 	// GetBucketLocation reports as empty like S3 does for us-east-1. ListBuckets' bucket-region
-	// filter assumes it for every bucket, because looking up each bucket's location would take a
-	// satellite request per bucket.
+	// filter takes it for a bucket without a location.
 	bucketRegion = "us-east-1"
 )
 
