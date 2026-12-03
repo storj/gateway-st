@@ -6,11 +6,16 @@ option go_package = "storj.io/gateway/miniogw/internal/streamidpb";
 
 package streamidpb;
 
+import "pico.proto";
+import "google/protobuf/timestamp.proto";
+
 // StreamID is the subset of the satellite's internalpb.StreamID that an
 // upload ID carries. Fields must keep the satellite's numbers.
 message StreamID {
     bytes bucket = 1;
     bytes encrypted_object_key = 2;
+    int64 version = 3;
+    google.protobuf.Timestamp creation_date = 5 [(pico.field).custom_type = "time.Time", (pico.field).custom_serialize = "storj.io/picobuf/picoconv.Timestamp", (pico.field).always_present = true];
     bytes stream_id = 10;
     StreamIDChecksum checksum = 18;
 }
