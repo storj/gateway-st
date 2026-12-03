@@ -71,104 +71,128 @@ func (layer *gatewayLayer) ListMultipartUploads(ctx context.Context, bucket, pre
 		ek.Event("ListMultipartUploads", tags...)
 	}()
 
-	// With a delimiter, S3 skips the rest of the key marker's folder instead of continuing
-	// inside the key marker's uploads.
-	cursor := strings.TrimPrefix(keyMarker, prefix)
-	if delimiter != "" && keyMarker != "" && uploadIDMarker != "" {
-		folder := keyMarker + delimiter
-		if commonPrefix, ok := collapseKey(prefix, delimiter, keyMarker); ok {
-			folder = commonPrefix
-		}
-		if strings.HasPrefix(folder, prefix) {
-			relative := strings.TrimPrefix(folder, prefix)
-			if relative != "" {
-				// The cursor is exclusive, but a folder is a prefix rather than a key, so
-				// advance to the first key after every key in the folder.
-				cursor = relative[:len(relative)-1] + string(relative[len(relative)-1]+1)
-			}
-		}
-	}
-
-	list := project.ListUploads(ctx, bucket, &uplink.ListUploadsOptions{
-		Prefix:    prefix,
-		Cursor:    cursor,
-		Recursive: recursive,
-		System:    true,
-		// AWS S3 ListMultipartUploads doesn't include metadata in the response.
-		// https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListMultipartUploads.html
-		Custom: false,
-	})
-
 	limit := limitResultsWithAlignment(maxUploads, layer.compatibilityConfig.MaxUploadsLimit)
 
 	var items []*uplink.UploadInfo
 	var nextKeyMarker, nextUploadIDMarker string
-	// The listing's key cursor skips the uploads of keyMarker, which upload-id-marker asks to
-	// continue, so fetch them separately and put them before the uploads of the keys after
-	// keyMarker. The cursor only works for the whole bucket and slash-terminated prefixes.
-	keyCursor := prefix == "" || strings.HasSuffix(prefix, "/")
-	if limit > 0 && keyCursor && delimiter == "" && keyMarker != "" && uploadIDMarker != "" && strings.HasPrefix(keyMarker, prefix) && !strings.HasSuffix(keyMarker, "/") {
-		maxItems := maxSameKeyUploadsFactor * layer.compatibilityConfig.MaxUploadsLimit
-		if maxItems < limit {
-			maxItems = limit
-		}
-		var more bool
-		items, more, err = layer.uploadsAfter(ctx, project, bucket, keyMarker, marker, uploadIDMarker, maxItems)
-		if err != nil {
-			return result, convertMultipartError(err, bucket, "", "")
-		}
-		if (more || len(items) > limit) && len(items) > 0 {
-			if len(items) > limit {
-				items = items[:limit]
+	// The upload listing can start only from the bucket or from a prefix that ends with a slash.
+	// A prefix in the middle of a key lists from its parent and is filtered below.
+	if exhaustive := prefix != "" && !strings.HasSuffix(prefix, "/"); exhaustive {
+		if limit > 0 {
+			all, err := layer.exhaustiveUploads(ctx, project, bucket, prefix, keyMarker, marker, uploadIDMarker, delimiter)
+			if err != nil {
+				return result, convertMultipartError(err, bucket, "", "")
 			}
-			// The page ends in the middle of keyMarker's uploads, which the markers continue
-			// from.
-			nextKeyMarker = keyMarker
-			nextUploadIDMarker = items[len(items)-1].UploadID
-		}
-	}
-
-	if nextUploadIDMarker == "" {
-		for len(items) < limit && list.Next() {
-			items = append(items, list.Item())
-		}
-		if list.Err() != nil {
-			return result, convertMultipartError(list.Err(), bucket, "", "")
-		}
-
-		more := list.Next()
-		// The next page starts after NextKeyMarker, so a page must not end in the middle of a
-		// key's uploads.
-		if more && len(items) > 0 && list.Item().Key == items[len(items)-1].Key {
-			key := list.Item().Key
-			n := len(items)
-			for n > 0 && items[n-1].Key == key {
-				n--
-			}
-			if n > 0 {
-				items = items[:n]
+			if len(all) > limit {
+				items = all[:limit]
 			} else {
-				// The page holds only uploads of this key, so it ends after all of them, even when
-				// there are more than maxUploads.
-				//
-				// The page is capped to bound the memory and satellite requests of a key with many
-				// uploads. The uploads past the cap aren't listed.
-				maxItems := maxSameKeyUploadsFactor * layer.compatibilityConfig.MaxUploadsLimit
-				for more && list.Item().Key == key && len(items) < maxItems {
-					items = append(items, list.Item())
-					more = list.Next()
-				}
-				if more && list.Item().Key == key {
-					mon.Event("ListMultipartUploads_same_key_truncated")
+				items = all
+			}
+			if len(all) > limit && len(items) > 0 {
+				last := items[len(items)-1]
+				nextKeyMarker = last.Key
+				if !last.IsPrefix {
+					nextUploadIDMarker = last.UploadID
 				}
 			}
 		}
-		if list.Err() != nil {
-			return result, convertMultipartError(list.Err(), bucket, "", "")
+	} else {
+		// With a delimiter, S3 skips the rest of the key marker's folder instead of continuing
+		// inside the key marker's uploads.
+		cursor := strings.TrimPrefix(keyMarker, prefix)
+		if delimiter != "" && keyMarker != "" && uploadIDMarker != "" {
+			folder := keyMarker + delimiter
+			if commonPrefix, ok := collapseKey(prefix, delimiter, keyMarker); ok {
+				folder = commonPrefix
+			}
+			if strings.HasPrefix(folder, prefix) {
+				relative := strings.TrimPrefix(folder, prefix)
+				if relative != "" {
+					// The cursor is exclusive, but a folder is a prefix rather than a key, so
+					// advance to the first key after every key in the folder.
+					cursor = relative[:len(relative)-1] + string(relative[len(relative)-1]+1)
+				}
+			}
 		}
-		if more && len(items) > 0 {
-			nextKeyMarker = items[len(items)-1].Key
+
+		list := project.ListUploads(ctx, bucket, &uplink.ListUploadsOptions{
+			Prefix:    prefix,
+			Cursor:    cursor,
+			Recursive: recursive,
+			System:    true,
+			// AWS S3 ListMultipartUploads doesn't include metadata in the response.
+			// https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListMultipartUploads.html
+			Custom: false,
+		})
+
+		// The listing's key cursor skips the uploads of keyMarker, which upload-id-marker asks to
+		// continue, so fetch them separately and put them before the uploads of the keys after
+		// keyMarker. The cursor only works for the whole bucket and slash-terminated prefixes.
+		keyCursor := prefix == "" || strings.HasSuffix(prefix, "/")
+		if limit > 0 && keyCursor && delimiter == "" && keyMarker != "" && uploadIDMarker != "" && strings.HasPrefix(keyMarker, prefix) && !strings.HasSuffix(keyMarker, "/") {
+			maxItems := maxSameKeyUploadsFactor * layer.compatibilityConfig.MaxUploadsLimit
+			if maxItems < limit {
+				maxItems = limit
+			}
+			var more bool
+			items, more, err = layer.uploadsAfter(ctx, project, bucket, keyMarker, marker, uploadIDMarker, maxItems)
+			if err != nil {
+				return result, convertMultipartError(err, bucket, "", "")
+			}
+			if (more || len(items) > limit) && len(items) > 0 {
+				if len(items) > limit {
+					items = items[:limit]
+				}
+				// The page ends in the middle of keyMarker's uploads, which the markers continue
+				// from.
+				nextKeyMarker = keyMarker
+				nextUploadIDMarker = items[len(items)-1].UploadID
+			}
 		}
+
+		if nextUploadIDMarker == "" {
+			for len(items) < limit && list.Next() {
+				items = append(items, list.Item())
+			}
+			if list.Err() != nil {
+				return result, convertMultipartError(list.Err(), bucket, "", "")
+			}
+
+			more := list.Next()
+			// The next page starts after NextKeyMarker, so a page must not end in the middle of a
+			// key's uploads.
+			if more && len(items) > 0 && list.Item().Key == items[len(items)-1].Key {
+				key := list.Item().Key
+				n := len(items)
+				for n > 0 && items[n-1].Key == key {
+					n--
+				}
+				if n > 0 {
+					items = items[:n]
+				} else {
+					// The page holds only uploads of this key, so it ends after all of them, even when
+					// there are more than maxUploads.
+					//
+					// The page is capped to bound the memory and satellite requests of a key with many
+					// uploads. The uploads past the cap aren't listed.
+					maxItems := maxSameKeyUploadsFactor * layer.compatibilityConfig.MaxUploadsLimit
+					for more && list.Item().Key == key && len(items) < maxItems {
+						items = append(items, list.Item())
+						more = list.Next()
+					}
+					if more && list.Item().Key == key {
+						mon.Event("ListMultipartUploads_same_key_truncated")
+					}
+				}
+			}
+			if list.Err() != nil {
+				return result, convertMultipartError(list.Err(), bucket, "", "")
+			}
+			if more && len(items) > 0 {
+				nextKeyMarker = items[len(items)-1].Key
+			}
+		}
+		sortUploadsWithinKeys(items)
 	}
 	fetchedCount = int64(len(items))
 
@@ -203,6 +227,108 @@ func (layer *gatewayLayer) ListMultipartUploads(ctx context.Context, bucket, pre
 		Delimiter:          delimiter,
 		CommonPrefixes:     prefixes,
 	}, nil
+}
+
+// exhaustiveUploads returns the uploads and common prefixes that prefix, delimiter and the
+// markers select, ordered by key and then by creation time. The upload listing can start only
+// from a prefix that ends with a slash, so for other prefixes it lists the prefix's parent and
+// filters here.
+func (layer *gatewayLayer) exhaustiveUploads(ctx context.Context, project *uplink.Project, bucket, prefix, keyMarker string, marker *streamidpb.StreamID, uploadIDMarker, delimiter string) (entries []*uplink.UploadInfo, err error) {
+	// A prefix in the middle of a key can only be listed by scanning the prefix's parent, which
+	// the deadline and the exhaustive cap bound like object listing.
+	if err := layer.validateListing(ctx, false, true); err != nil {
+		return nil, err
+	}
+
+	parent := ""
+	if i := strings.LastIndex(prefix, "/"); i >= 0 {
+		parent = prefix[:i+1]
+	}
+	list := project.ListUploads(ctx, bucket, &uplink.ListUploadsOptions{
+		Prefix:    parent,
+		Recursive: true,
+		System:    true,
+	})
+
+	seenPrefixes := make(map[string]struct{})
+	scanned := 0
+	for list.Next() {
+		if scanned == layer.compatibilityConfig.MaxKeysExhaustiveLimit {
+			return nil, ErrTooManyItemsToList
+		}
+		scanned++
+
+		upload := list.Item()
+		if !strings.HasPrefix(upload.Key, prefix) {
+			continue
+		}
+		if delimiter != "" {
+			if i := strings.Index(upload.Key[len(prefix):], delimiter); i >= 0 {
+				commonPrefix := upload.Key[:len(prefix)+i+len(delimiter)]
+				if _, ok := seenPrefixes[commonPrefix]; ok {
+					continue
+				}
+				seenPrefixes[commonPrefix] = struct{}{}
+				upload = &uplink.UploadInfo{Key: commonPrefix, IsPrefix: true}
+			}
+		}
+
+		if upload.Key < keyMarker {
+			continue
+		}
+		if upload.Key == keyMarker {
+			if upload.IsPrefix || uploadIDMarker == "" {
+				continue
+			}
+			if marker != nil {
+				created := uploadCreated(upload)
+				if created.Before(marker.CreationDate) || created.Equal(marker.CreationDate) && upload.UploadID <= uploadIDMarker {
+					continue
+				}
+			}
+		}
+		entries = append(entries, upload)
+	}
+	if list.Err() != nil {
+		return nil, list.Err()
+	}
+
+	slices.SortFunc(entries, func(a, b *uplink.UploadInfo) int {
+		if cmp := strings.Compare(a.Key, b.Key); cmp != 0 {
+			return cmp
+		}
+		if a.IsPrefix != b.IsPrefix {
+			if a.IsPrefix {
+				return -1
+			}
+			return 1
+		}
+		if cmp := uploadCreated(a).Compare(uploadCreated(b)); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.UploadID, b.UploadID)
+	})
+	return entries, nil
+}
+
+// sortUploadsWithinKeys orders each key's uploads by creation time, like S3, without changing
+// the order of the keys.
+func sortUploadsWithinKeys(items []*uplink.UploadInfo) {
+	for i := 0; i < len(items); {
+		j := i + 1
+		for j < len(items) && items[j].Key == items[i].Key {
+			j++
+		}
+		if !items[i].IsPrefix {
+			slices.SortFunc(items[i:j], func(a, b *uplink.UploadInfo) int {
+				if cmp := uploadCreated(a).Compare(uploadCreated(b)); cmp != 0 {
+					return cmp
+				}
+				return strings.Compare(a.UploadID, b.UploadID)
+			})
+		}
+		i = j
+	}
 }
 
 // validateUploadIDMarker returns the parsed upload ID marker, or an
