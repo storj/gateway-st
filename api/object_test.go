@@ -1466,3 +1466,44 @@ func TestWritesIgnoreIfMatch(t *testing.T) {
 	require.Contains(t, resp.Body, "<Deleted><Key>batch</Key></Deleted>")
 	require.Equal(t, http.StatusNotFound, serve(t, objectAPI, http.MethodHead, "/bucket/batch", nil, nil).StatusCode)
 }
+
+// TestCompleteMultipartUploadRetry checks that a completion retried with the parts that created
+// the object succeeds, as clients rely on when the response to the first completion is lost.
+func TestCompleteMultipartUploadRetry(t *testing.T) {
+	objectAPI := fsobjects.New(t.TempDir())
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket", nil, nil).StatusCode)
+
+	resp := serve(t, objectAPI, http.MethodPost, "/bucket/key?uploads", http.Header{"X-Amz-Checksum-Algorithm": {"sha1"}}, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+	uploadID, _, _ := strings.Cut(resp.Body[strings.Index(resp.Body, "<UploadId>")+len("<UploadId>"):], "<")
+
+	data := []byte("hello world")
+	sum := sha1.Sum(data)
+	partChecksum := base64.StdEncoding.EncodeToString(sum[:])
+	resp = serve(t, objectAPI, http.MethodPut, "/bucket/key?partNumber=1&uploadId="+uploadID, http.Header{"X-Amz-Checksum-Sha1": {partChecksum}}, data)
+	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+	partETag := resp.Header.Get("ETag")
+
+	complete := func(etag string) response {
+		body := `<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>` + etag + `</ETag>` +
+			`<ChecksumSHA1>` + partChecksum + `</ChecksumSHA1></Part></CompleteMultipartUpload>`
+		return serve(t, objectAPI, http.MethodPost, "/bucket/key?uploadId="+uploadID, nil, []byte(body))
+	}
+	first := complete(partETag)
+	require.Equal(t, http.StatusOK, first.StatusCode, first.Body)
+
+	composite := sha1.Sum(sum[:])
+	checksum := base64.StdEncoding.EncodeToString(composite[:]) + "-1"
+	require.Contains(t, first.Body, "<ChecksumSHA1>"+checksum+"</ChecksumSHA1><ChecksumType>COMPOSITE</ChecksumType>")
+
+	// The upload is gone once it's completed, so the retry is answered from the object.
+	second := complete(partETag)
+	require.Equal(t, http.StatusOK, second.StatusCode, second.Body)
+	require.Equal(t, first.Header.Get("ETag"), second.Header.Get("ETag"))
+	require.Contains(t, second.Body, "<ChecksumSHA1>"+checksum+"</ChecksumSHA1><ChecksumType>COMPOSITE</ChecksumType>")
+
+	// A completion with parts the object doesn't have is still NoSuchUpload.
+	resp = complete(`"other"`)
+	require.Equal(t, http.StatusNotFound, resp.StatusCode, resp.Body)
+	require.Contains(t, resp.Body, "<Code>NoSuchUpload</Code>")
+}
