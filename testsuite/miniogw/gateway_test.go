@@ -3136,9 +3136,32 @@ func TestListMultipartUploadsPrefix(t *testing.T) {
 		require.Equal(t, []string{"foo/", "foobar/"}, result.CommonPrefixes)
 		require.False(t, result.IsTruncated)
 
+		// Paging with a delimiter visits each upload and common prefix once; a common-prefix key
+		// marker does not start the prefix's folder again.
+		var uploadPages []string
+		prefixPages := make(map[string]int)
+		keyMarker, uploadIDMarker := "", ""
+		for pages := 0; ; pages++ {
+			require.Less(t, pages, 20, "paging did not terminate")
+			result := list("foo", "/", keyMarker, uploadIDMarker, 1)
+			for _, upload := range result.Uploads {
+				uploadPages = append(uploadPages, upload.Object+"\x00"+upload.UploadID)
+			}
+			for _, prefix := range result.CommonPrefixes {
+				prefixPages[prefix]++
+			}
+			require.LessOrEqual(t, len(result.Uploads)+len(result.CommonPrefixes), 1)
+			if !result.IsTruncated {
+				break
+			}
+			keyMarker, uploadIDMarker = result.NextKeyMarker, result.NextUploadIDMarker
+		}
+		require.Len(t, uploadPages, 4)
+		require.Equal(t, map[string]int{"foo/": 1, "foobar/": 1}, prefixPages)
+
 		// Paging visits every upload once, paging inside keys like S3.
 		var paged []string
-		keyMarker, uploadIDMarker := "", ""
+		keyMarker, uploadIDMarker = "", ""
 		for {
 			result := list("foo", "", keyMarker, uploadIDMarker, 1)
 			paged = append(paged, ids(result)...)

@@ -273,6 +273,11 @@ func (layer *gatewayLayer) exhaustiveUploads(ctx context.Context, project *uplin
 			}
 		}
 
+		// A key marker that ends with the delimiter is a common prefix from the previous page;
+		// start after everything it contains.
+		if delimiter != "" && strings.HasSuffix(keyMarker, delimiter) && strings.HasPrefix(upload.Key, keyMarker) {
+			continue
+		}
 		if upload.Key < keyMarker {
 			continue
 		}
