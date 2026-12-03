@@ -52,6 +52,11 @@ func (layer *gatewayLayer) ListMultipartUploads(ctx context.Context, bucket, pre
 		return objectlayer.ListMultipartsInfo{}, objectlayer.NotImplemented{Message: fmt.Sprintf("Unsupported delimiter: %q", delimiter)}
 	}
 
+	marker, err := layer.validateUploadIDMarker(ctx, bucket, keyMarker, uploadIDMarker)
+	if err != nil {
+		return objectlayer.ListMultipartsInfo{}, err
+	}
+
 	recursive := delimiter == ""
 
 	var fetchedCount int64
@@ -66,9 +71,27 @@ func (layer *gatewayLayer) ListMultipartUploads(ctx context.Context, bucket, pre
 		ek.Event("ListMultipartUploads", tags...)
 	}()
 
+	// With a delimiter, S3 skips the rest of the key marker's folder instead of continuing
+	// inside the key marker's uploads.
+	cursor := strings.TrimPrefix(keyMarker, prefix)
+	if delimiter != "" && keyMarker != "" && uploadIDMarker != "" {
+		folder := keyMarker + delimiter
+		if commonPrefix, ok := collapseKey(prefix, delimiter, keyMarker); ok {
+			folder = commonPrefix
+		}
+		if strings.HasPrefix(folder, prefix) {
+			relative := strings.TrimPrefix(folder, prefix)
+			if relative != "" {
+				// The cursor is exclusive, but a folder is a prefix rather than a key, so
+				// advance to the first key after every key in the folder.
+				cursor = relative[:len(relative)-1] + string(relative[len(relative)-1]+1)
+			}
+		}
+	}
+
 	list := project.ListUploads(ctx, bucket, &uplink.ListUploadsOptions{
 		Prefix:    prefix,
-		Cursor:    strings.TrimPrefix(keyMarker, prefix),
+		Cursor:    cursor,
 		Recursive: recursive,
 		System:    true,
 		// AWS S3 ListMultipartUploads doesn't include metadata in the response.
@@ -84,13 +107,13 @@ func (layer *gatewayLayer) ListMultipartUploads(ctx context.Context, bucket, pre
 	// continue, so fetch them separately and put them before the uploads of the keys after
 	// keyMarker. The cursor only works for the whole bucket and slash-terminated prefixes.
 	keyCursor := prefix == "" || strings.HasSuffix(prefix, "/")
-	if limit > 0 && keyCursor && keyMarker != "" && uploadIDMarker != "" && strings.HasPrefix(keyMarker, prefix) && !strings.HasSuffix(keyMarker, "/") {
+	if limit > 0 && keyCursor && delimiter == "" && keyMarker != "" && uploadIDMarker != "" && strings.HasPrefix(keyMarker, prefix) && !strings.HasSuffix(keyMarker, "/") {
 		maxItems := maxSameKeyUploadsFactor * layer.compatibilityConfig.MaxUploadsLimit
 		if maxItems < limit {
 			maxItems = limit
 		}
 		var more bool
-		items, more, err = layer.uploadsAfter(ctx, project, bucket, keyMarker, uploadIDMarker, maxItems)
+		items, more, err = layer.uploadsAfter(ctx, project, bucket, keyMarker, marker, uploadIDMarker, maxItems)
 		if err != nil {
 			return result, convertMultipartError(err, bucket, "", "")
 		}
@@ -182,15 +205,51 @@ func (layer *gatewayLayer) ListMultipartUploads(ctx context.Context, bucket, pre
 	}, nil
 }
 
-// uploadsAfter returns the uploads of key that come after uploadID in upload ID order, up to
-// maxUploads of them. more reports whether there are more uploads of key past that limit.
-func (layer *gatewayLayer) uploadsAfter(ctx context.Context, project *uplink.Project, bucket, key, uploadID string, maxUploads int) (uploads []*uplink.UploadInfo, more bool, err error) {
+// validateUploadIDMarker returns the parsed upload ID marker, or an
+// InvalidArgument error if it isn't an upload ID of keyMarker's key.
+func (layer *gatewayLayer) validateUploadIDMarker(ctx context.Context, bucket, keyMarker, uploadIDMarker string) (*streamidpb.StreamID, error) {
+	if keyMarker == "" || uploadIDMarker == "" {
+		return nil, nil
+	}
+
+	invalid := objectlayer.InvalidArgument{Bucket: bucket, Object: keyMarker, Err: errs.New("Invalid uploadId marker")}
+	id, ok := parseUploadID(uploadIDMarker)
+	if !ok || string(id.Bucket) != bucket {
+		return nil, invalid
+	}
+	store, err := encryptionStore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	encKey, err := encryption.EncryptPathWithStoreCipher(bucket, paths.NewUnencrypted(keyMarker), store)
+	if err != nil {
+		return nil, ConvertError(err, bucket, keyMarker)
+	}
+	if string(id.EncryptedObjectKey) != encKey.Raw() {
+		return nil, invalid
+	}
+	return id, nil
+}
+
+// uploadCreated returns the upload's creation time, which the upload ID carries. Uploads
+// listed without system metadata fall back to the listing's creation date.
+func uploadCreated(upload *uplink.UploadInfo) time.Time {
+	if id, ok := parseUploadID(upload.UploadID); ok && !id.CreationDate.IsZero() {
+		return id.CreationDate
+	}
+	return upload.System.Created
+}
+
+// uploadsAfter returns the uploads of key that were created after the marker, up to maxUploads
+// of them, sorted by creation time. S3 orders a key's uploads by creation time, not upload ID.
+// more reports whether there are more uploads of key past that limit.
+func (layer *gatewayLayer) uploadsAfter(ctx context.Context, project *uplink.Project, bucket, key string, marker *streamidpb.StreamID, uploadIDMarker string, maxUploads int) (uploads []*uplink.UploadInfo, more bool, err error) {
 	list := project.ListUploads(ctx, bucket, &uplink.ListUploadsOptions{
 		Prefix:    key,
 		Recursive: true,
 		System:    true,
 	})
-	for len(uploads) < maxUploads && list.Next() {
+	for list.Next() {
 		if item := list.Item(); item.Key == key {
 			uploads = append(uploads, item)
 		}
@@ -198,14 +257,22 @@ func (layer *gatewayLayer) uploadsAfter(ctx context.Context, project *uplink.Pro
 	if list.Err() != nil {
 		return nil, false, list.Err()
 	}
-	more = list.Next() && list.Item().Key == key
+
+	markerCreated := marker.CreationDate
 	slices.SortFunc(uploads, func(a, b *uplink.UploadInfo) int {
+		if cmp := uploadCreated(a).Compare(uploadCreated(b)); cmp != 0 {
+			return cmp
+		}
 		return strings.Compare(a.UploadID, b.UploadID)
 	})
 	uploads = slices.DeleteFunc(uploads, func(upload *uplink.UploadInfo) bool {
-		return upload.UploadID <= uploadID
+		created := uploadCreated(upload)
+		return created.Before(markerCreated) || created.Equal(markerCreated) && upload.UploadID <= uploadIDMarker
 	})
-	return uploads, more, nil
+	if len(uploads) > maxUploads {
+		return uploads[:maxUploads], true, nil
+	}
+	return uploads, false, nil
 }
 
 func (layer *gatewayLayer) NewMultipartUpload(ctx context.Context, bucket, object string, opts objectlayer.ObjectOptions) (_ objectlayer.NewMultipartUploadResult, err error) {
