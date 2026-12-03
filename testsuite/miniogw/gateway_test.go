@@ -2905,7 +2905,7 @@ func TestListMultipartUploads(t *testing.T) {
 			}, paged, maxUploads)
 		}
 
-		// A page of a single key's uploads is capped at 10 times MaxUploadsLimit.
+		// S3 pages inside a key when max-uploads is reached.
 		cappedConfig := defaultS3CompatibilityConfig
 		cappedConfig.MaxUploadsLimit = 1
 		cappedLayer, err := miniogw.NewStorjGateway(cappedConfig).NewGatewayLayer(auth.Credentials{})
@@ -2916,11 +2916,280 @@ func TestListMultipartUploads(t *testing.T) {
 			_, err = layer.NewMultipartUpload(ctx, testBucket, "c", minio.ObjectOptions{})
 			require.NoError(t, err)
 		}
-		result, err := cappedLayer.ListMultipartUploads(ctx, testBucket, "c", "", "", "", 1)
+		var pagedIDs []string
+		keyMarker, uploadIDMarker := "", ""
+		for {
+			result, err := cappedLayer.ListMultipartUploads(ctx, testBucket, "c", keyMarker, uploadIDMarker, "", 1)
+			require.NoError(t, err)
+			assert.LessOrEqual(t, len(result.Uploads), 1)
+			for _, upload := range result.Uploads {
+				pagedIDs = append(pagedIDs, upload.UploadID)
+			}
+			if !result.IsTruncated {
+				break
+			}
+			assert.Equal(t, "c", result.NextKeyMarker)
+			require.NotEmpty(t, result.NextUploadIDMarker)
+			keyMarker, uploadIDMarker = result.NextKeyMarker, result.NextUploadIDMarker
+		}
+		assert.Len(t, slices.Compact(slices.Sorted(slices.Values(pagedIDs))), 12)
+	})
+}
+
+// TestListMultipartUploadsUploadIDMarker checks that ListMultipartUploads continues a key's
+// uploads after the upload ID marker before listing the keys after the key marker.
+func TestListMultipartUploadsUploadIDMarker(t *testing.T) {
+	t.Parallel()
+
+	testplanet.Run(t, testplanet.Config{
+		SatelliteCount: 1, StorageNodeCount: 0, UplinkCount: 1,
+		NonParallel: true,
+		Reconfigure: testplanet.Reconfigure{
+			Satellite: func(log *zap.Logger, index int, config *satellite.Config) {
+				// The test creates several uploads of one key in quick succession.
+				config.Metainfo.RateLimiter.Enabled = false
+				config.Metainfo.UploadLimiter.Enabled = false
+			},
+		},
+	}, func(t *testing.T, ctx *testcontext.Context, planet *testplanet.Planet) {
+		project, err := planet.Uplinks[0].OpenProject(ctx, planet.Satellites[0])
 		require.NoError(t, err)
-		assert.Len(t, result.Uploads, 10)
-		assert.True(t, result.IsTruncated)
-		assert.Equal(t, "c", result.NextKeyMarker)
+		defer ctx.Check(project.Close)
+
+		ctxWithProject := miniogw.WithCredentials(ctx, project, miniogw.CredentialsInfo{
+			Access: planet.Uplinks[0].Access[planet.Satellites[0].ID()],
+		})
+		layer, err := miniogw.NewStorjGateway(defaultS3CompatibilityConfig).NewGatewayLayer(auth.Credentials{})
+		require.NoError(t, err)
+		defer func() { require.NoError(t, layer.Shutdown(ctxWithProject)) }()
+
+		_, err = project.CreateBucket(ctx, testBucket)
+		require.NoError(t, err)
+
+		var uploadIDs []string
+		for _, key := range []string{"a", "a", "a", "b", "c"} {
+			uploadID, err := layer.NewMultipartUpload(ctxWithProject, testBucket, key, minio.ObjectOptions{})
+			require.NoError(t, err)
+			uploadIDs = append(uploadIDs, uploadID)
+			// Uploads are ordered by creation time, which has microsecond precision.
+			time.Sleep(time.Millisecond)
+		}
+		// The uploads of a key are ordered by creation time, not upload ID.
+		a := uploadIDs[:3]
+
+		list := func(prefix, keyMarker, uploadIDMarker string, maxUploads int) minio.ListMultipartsInfo {
+			result, err := layer.ListMultipartUploads(ctxWithProject, testBucket, prefix, keyMarker, uploadIDMarker, "", maxUploads)
+			require.NoError(t, err)
+			return result
+		}
+		ids := func(result minio.ListMultipartsInfo) []string {
+			var ids []string
+			for _, upload := range result.Uploads {
+				ids = append(ids, upload.UploadID)
+			}
+			return ids
+		}
+
+		// An upload ID marker without a key marker is ignored.
+		result := list("", "", a[0], 10)
+		require.Len(t, result.Uploads, 5)
+
+		// The key marker's uploads after the upload ID marker come first, then the keys after the
+		// key marker.
+		result = list("", "a", a[0], 10)
+		require.Equal(t, []string{a[1], a[2], uploadIDs[3], uploadIDs[4]}, ids(result))
+		require.False(t, result.IsTruncated)
+
+		result = list("", "a", a[2], 10)
+		require.Equal(t, []string{uploadIDs[3], uploadIDs[4]}, ids(result))
+		require.False(t, result.IsTruncated)
+
+		// Paging one upload at a time visits every upload once.
+		var paged []string
+		keyMarker, uploadIDMarker := "a", a[0]
+		for {
+			result := list("", keyMarker, uploadIDMarker, 1)
+			paged = append(paged, ids(result)...)
+			if !result.IsTruncated {
+				break
+			}
+			require.NotEqual(t, [2]string{keyMarker, uploadIDMarker}, [2]string{result.NextKeyMarker, result.NextUploadIDMarker})
+			keyMarker, uploadIDMarker = result.NextKeyMarker, result.NextUploadIDMarker
+		}
+		require.Equal(t, []string{a[1], a[2], uploadIDs[3], uploadIDs[4]}, paged)
+
+		// The same markers work with a slash-terminated prefix, which the listing's cursor is
+		// relative to.
+		var prefixedIDs []string
+		for range 2 {
+			uploadID, err := layer.NewMultipartUpload(ctxWithProject, testBucket, "p/a", minio.ObjectOptions{})
+			require.NoError(t, err)
+			prefixedIDs = append(prefixedIDs, uploadID)
+			time.Sleep(time.Millisecond)
+		}
+		p := prefixedIDs
+		result = list("p/", "p/a", p[0], 10)
+		require.Equal(t, []string{p[1]}, ids(result))
+		require.False(t, result.IsTruncated)
+
+		// With a delimiter, the rest of the key marker's folder is skipped, including the other
+		// uploads of the marker's key and the folder's common prefix.
+		var folderIDs []string
+		for _, key := range []string{"d/x", "d/x", "d/y", "e", "f/z"} {
+			uploadID, err := layer.NewMultipartUpload(ctxWithProject, testBucket, key, minio.ObjectOptions{})
+			require.NoError(t, err)
+			folderIDs = append(folderIDs, uploadID)
+			time.Sleep(time.Millisecond)
+		}
+		result, err = layer.ListMultipartUploads(ctxWithProject, testBucket, "", "d/x", folderIDs[0], "/", 10)
+		require.NoError(t, err)
+		require.Equal(t, []string{uploadIDs[3], uploadIDs[4], folderIDs[3]}, ids(result))
+		require.Equal(t, []string{"f/", "p/"}, result.CommonPrefixes)
+		require.False(t, result.IsTruncated)
+
+		// A marker from another key's upload is refused.
+		_, err = layer.ListMultipartUploads(ctxWithProject, testBucket, "", "a", uploadIDs[3], "", 10)
+		require.ErrorAs(t, err, new(minio.InvalidArgument))
+		require.Contains(t, err.Error(), "Invalid uploadId marker")
+
+		// A malformed marker is refused.
+		_, err = layer.ListMultipartUploads(ctxWithProject, testBucket, "", "a", "garbage", "", 10)
+		require.ErrorAs(t, err, new(minio.InvalidArgument))
+		require.Contains(t, err.Error(), "Invalid uploadId marker")
+	})
+}
+
+// TestListMultipartUploadsPrefix checks that a prefix that doesn't end with a slash selects the
+// keys it starts, that each key's uploads are ordered by creation time, and that the listing
+// applies the exhaustive-listing guards.
+func TestListMultipartUploadsPrefix(t *testing.T) {
+	t.Parallel()
+
+	testplanet.Run(t, testplanet.Config{
+		SatelliteCount: 1, StorageNodeCount: 0, UplinkCount: 1,
+		NonParallel: true,
+		Reconfigure: testplanet.Reconfigure{
+			Satellite: func(log *zap.Logger, index int, config *satellite.Config) {
+				// The test creates several uploads in quick succession.
+				config.Metainfo.RateLimiter.Enabled = false
+				config.Metainfo.UploadLimiter.Enabled = false
+			},
+		},
+	}, func(t *testing.T, ctx *testcontext.Context, planet *testplanet.Planet) {
+		project, err := planet.Uplinks[0].OpenProject(ctx, planet.Satellites[0])
+		require.NoError(t, err)
+		defer ctx.Check(project.Close)
+
+		ctxWithProject := miniogw.WithCredentials(ctx, project, miniogw.CredentialsInfo{
+			Access: planet.Uplinks[0].Access[planet.Satellites[0].ID()],
+		})
+		layer, err := miniogw.NewStorjGateway(defaultS3CompatibilityConfig).NewGatewayLayer(auth.Credentials{})
+		require.NoError(t, err)
+		defer func() { require.NoError(t, layer.Shutdown(ctxWithProject)) }()
+
+		_, err = project.CreateBucket(ctx, testBucket)
+		require.NoError(t, err)
+
+		uploadIDs := make(map[string][]string)
+		for _, key := range []string{"foo", "foo", "foo/bar", "foobar", "foobar/baz", "foobaz", "qux"} {
+			uploadID, err := layer.NewMultipartUpload(ctxWithProject, testBucket, key, minio.ObjectOptions{})
+			require.NoError(t, err)
+			uploadIDs[key] = append(uploadIDs[key], uploadID)
+			time.Sleep(time.Millisecond)
+		}
+		// A key's uploads are ordered by creation time, not upload ID.
+		foo := uploadIDs["foo"]
+
+		list := func(prefix, delimiter, keyMarker, uploadIDMarker string, maxUploads int) minio.ListMultipartsInfo {
+			result, err := layer.ListMultipartUploads(ctxWithProject, testBucket, prefix, keyMarker, uploadIDMarker, delimiter, maxUploads)
+			require.NoError(t, err)
+			return result
+		}
+		ids := func(result minio.ListMultipartsInfo) []string {
+			var ids []string
+			for _, upload := range result.Uploads {
+				ids = append(ids, upload.Object+"\x00"+upload.UploadID)
+			}
+			return ids
+		}
+
+		// The prefix selects the keys it starts, like S3, not only the exact key.
+		expected := []string{
+			"foo\x00" + foo[0], "foo\x00" + foo[1],
+			"foo/bar\x00" + uploadIDs["foo/bar"][0],
+			"foobar\x00" + uploadIDs["foobar"][0],
+			"foobar/baz\x00" + uploadIDs["foobar/baz"][0],
+			"foobaz\x00" + uploadIDs["foobaz"][0],
+		}
+		result := list("foo", "", "", "", 100)
+		require.Equal(t, expected, ids(result))
+		require.False(t, result.IsTruncated)
+
+		// A delimiter collapses the keys that have one after the prefix.
+		result = list("foo", "/", "", "", 100)
+		require.Equal(t, []string{
+			"foo\x00" + foo[0],
+			"foo\x00" + foo[1],
+			"foobar\x00" + uploadIDs["foobar"][0],
+			"foobaz\x00" + uploadIDs["foobaz"][0],
+		}, ids(result))
+		require.Equal(t, []string{"foo/", "foobar/"}, result.CommonPrefixes)
+		require.False(t, result.IsTruncated)
+
+		// Paging with a delimiter visits each upload and common prefix once; a common-prefix key
+		// marker does not start the prefix's folder again.
+		var uploadPages []string
+		prefixPages := make(map[string]int)
+		keyMarker, uploadIDMarker := "", ""
+		for pages := 0; ; pages++ {
+			require.Less(t, pages, 20, "paging did not terminate")
+			result := list("foo", "/", keyMarker, uploadIDMarker, 1)
+			for _, upload := range result.Uploads {
+				uploadPages = append(uploadPages, upload.Object+"\x00"+upload.UploadID)
+			}
+			for _, prefix := range result.CommonPrefixes {
+				prefixPages[prefix]++
+			}
+			require.LessOrEqual(t, len(result.Uploads)+len(result.CommonPrefixes), 1)
+			if !result.IsTruncated {
+				break
+			}
+			keyMarker, uploadIDMarker = result.NextKeyMarker, result.NextUploadIDMarker
+		}
+		require.Len(t, uploadPages, 4)
+		require.Equal(t, map[string]int{"foo/": 1, "foobar/": 1}, prefixPages)
+
+		// Paging visits every upload once, paging inside keys like S3.
+		var paged []string
+		keyMarker, uploadIDMarker = "", ""
+		for {
+			result := list("foo", "", keyMarker, uploadIDMarker, 1)
+			paged = append(paged, ids(result)...)
+			if !result.IsTruncated {
+				break
+			}
+			require.NotEqual(t, [2]string{keyMarker, uploadIDMarker}, [2]string{result.NextKeyMarker, result.NextUploadIDMarker})
+			keyMarker, uploadIDMarker = result.NextKeyMarker, result.NextUploadIDMarker
+		}
+		require.Equal(t, expected, paged)
+
+		// The markers continue the key's uploads by creation time.
+		result = list("foo", "", "foo", foo[0], 100)
+		require.Equal(t, expected[1:], ids(result))
+		require.False(t, result.IsTruncated)
+
+		// A non-matching upload between the prefix's parent and the matches counts against the
+		// exhaustive cap, and exceeding it answers the object listing's 501 instead of a partial
+		// page.
+		limited := defaultS3CompatibilityConfig
+		limited.MaxKeysExhaustiveLimit = 3
+		limitedLayer, err := miniogw.NewStorjGateway(limited).NewGatewayLayer(auth.Credentials{})
+		require.NoError(t, err)
+		defer func() { require.NoError(t, limitedLayer.Shutdown(ctxWithProject)) }()
+
+		_, err = limitedLayer.ListMultipartUploads(ctxWithProject, testBucket, "foo", "", "", "", 100)
+		require.ErrorAs(t, err, new(minio.NotImplemented))
+		require.Contains(t, err.Error(), "too many items")
 	})
 }
 
@@ -4572,6 +4841,9 @@ func runTestWithPathCipher(t *testing.T, pathCipher storj.CipherSuite, versionin
 			Satellite: func(log *zap.Logger, index int, config *satellite.Config) {
 				config.Metainfo.MaxSegmentSize = segmentSize
 				config.Metainfo.DeleteObjectsEnabled = false
+				// The tests create many uploads in quick succession.
+				config.Metainfo.RateLimiter.Enabled = false
+				config.Metainfo.UploadLimiter.Enabled = false
 			},
 			Uplink: func(log *zap.Logger, index int, config *testplanet.UplinkConfig) {
 				config.DefaultPathCipher = pathCipher
