@@ -1,9 +1,11 @@
 # Frozen from the pinned s3-tests requirements.txt (minus tox) plus pytest-xdist.
-# Pinned so pip doesn't backtrack through boto3 releases for botocore<1.28 on every run.
+# Pinned so pip doesn't backtrack through boto3 releases on every run.
+# botocore 1.34.63 is the first release allowing urllib3 2.x; stay below 1.36, which stops
+# sending Content-MD5 on DeleteObjects (see run.sh).
 boto==2.49.0
-boto3==1.24.96
-botocore==1.27.96
-certifi==2026.7.22
+boto3==1.34.63
+botocore==1.34.63
+certifi==2026.10.18
 charset-normalizer==3.5.1
 execnet==2.1.2
 gevent==26.9.0
@@ -25,9 +27,9 @@ python-dateutil==2.9.0.post0
 pytz==2026.4
 PyYAML==6.0.3
 requests==2.34.2
-s3transfer==0.6.2
+s3transfer==0.10.4
 six==1.17.0
 typing_extensions==4.16.0
-urllib3==1.26.20
+urllib3==2.8.0
 zope.event==6.2
 zope.interface==8.6
