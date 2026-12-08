@@ -1386,7 +1386,12 @@ func TestAnswersAcrossHandlers(t *testing.T) {
 			}},
 			{name: "multipart with SHA256 like Veeam", request: sameAnswerRequest{method: http.MethodPost, path: object(bucket, "veeam-multipart-{kind}"), query: query("uploads", ""), header: http.Header{
 				"Content-Type": {"application/octet-stream"}, "X-Amz-Checksum-Algorithm": {"SHA256"},
-			}, captures: map[string]string{"{uploadId}": "/InitiateMultipartUploadResult/UploadId"}}, then: []sameAnswerStep{
+			}, captures: map[string]string{"{uploadId}": "/InitiateMultipartUploadResult/UploadId"}}, differs: answerDifferences{
+				// minio's handlers don't confirm the declared algorithm, which S3 does in added
+				// headers. They get this with storj/minio's multipart checksum echo.
+				"X-Amz-Checksum-Algorithm": {apiGateway: "SHA256"},
+				"X-Amz-Checksum-Type":      {apiGateway: "COMPOSITE"},
+			}, then: []sameAnswerStep{
 				{request: sameAnswerRequest{method: http.MethodPut, path: object(bucket, "veeam-multipart-{kind}"), query: query("partNumber", "1", "uploadId", "{uploadId}"), body: hello, header: http.Header{
 					"Content-Type": {"application/octet-stream"}, "X-Amz-Checksum-Sha256": {base64.StdEncoding.EncodeToString(helloSHA256[:])}, "X-Amz-Sdk-Checksum-Algorithm": {"SHA256"},
 				}}, differs: answerDifferences{
@@ -1494,7 +1499,12 @@ func TestAnswersAcrossHandlers(t *testing.T) {
 			}},
 			{name: "multipart with checksums", request: sameAnswerRequest{method: http.MethodPost, path: object(bucket, "checksums-{kind}"), query: query("uploads", ""), header: http.Header{
 				"Content-Type": {"text/plain"}, "X-Amz-Checksum-Algorithm": {"CRC32"},
-			}, captures: map[string]string{"{uploadId}": "/InitiateMultipartUploadResult/UploadId"}}, then: []sameAnswerStep{
+			}, captures: map[string]string{"{uploadId}": "/InitiateMultipartUploadResult/UploadId"}}, differs: answerDifferences{
+				// minio's handlers don't confirm the declared algorithm, which S3 does in added
+				// headers. They get this with storj/minio's multipart checksum echo.
+				"X-Amz-Checksum-Algorithm": {apiGateway: "CRC32"},
+				"X-Amz-Checksum-Type":      {apiGateway: "COMPOSITE"},
+			}, then: []sameAnswerStep{
 				{request: sameAnswerRequest{method: http.MethodPut, path: object(bucket, "checksums-{kind}"), query: query("partNumber", "1", "uploadId", "{uploadId}"), body: hello, checksumCRC32: true,
 					header: http.Header{"Content-Type": {"text/plain"}, "Expect": {"100-continue"}}}, differs: answerDifferences{
 					// minio's handlers don't answer the part's checksum, which S3 does in an added
