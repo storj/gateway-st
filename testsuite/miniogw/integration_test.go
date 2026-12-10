@@ -17,6 +17,7 @@ import (
 	"math/rand"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"sync/atomic"
@@ -225,7 +226,9 @@ type testGateway struct {
 	planet *testplanet.Planet
 	exe    string                       // binaryGateway
 	flags  []string                     // binaryGateway
+	env    []string                     // binaryGateway
 	layer  minioobjectlayer.ObjectLayer // apiGateway
+	config api.Config                   // apiGateway
 
 	stops []func() error
 }
@@ -265,6 +268,9 @@ func newTestGateway(t *testing.T, ctx *testcontext.Context, planet *testplanet.P
 		if options.uploadPartCopy {
 			gw.flags = append(gw.flags, "--s3.upload-part-copy.enable")
 		}
+		if options.domain != "" {
+			gw.env = append(gw.env, "MINIO_DOMAIN="+options.domain)
+		}
 	case apiGateway:
 		var uploadPartCopy miniogw.UploadPartCopyConfig
 		if options.uploadPartCopy {
@@ -283,6 +289,9 @@ func newTestGateway(t *testing.T, ctx *testcontext.Context, planet *testplanet.P
 		}).NewObjectLayer()
 		require.NoError(t, err)
 		gw.layer = layer
+		if options.domain != "" {
+			gw.config.Domains = []string{options.domain}
+		}
 	}
 	return gw
 }
@@ -290,6 +299,7 @@ func newTestGateway(t *testing.T, ctx *testcontext.Context, planet *testplanet.P
 // gatewayOptions are the settings that gatewayOption changes.
 type gatewayOptions struct {
 	uploadPartCopy bool
+	domain         string
 }
 
 // gatewayOption changes a test gateway from the gateway binary's defaults.
@@ -297,6 +307,11 @@ type gatewayOption func(*gatewayOptions)
 
 // withUploadPartCopy enables UploadPartCopy, which the gateway disables by default.
 func withUploadPartCopy(o *gatewayOptions) { o.uploadPartCopy = true }
+
+// withDomain serves virtual-hosted-style requests to buckets under domain, as edge does.
+func withDomain(domain string) gatewayOption {
+	return func(o *gatewayOptions) { o.domain = domain }
+}
 
 // close stops the gateways.
 func (gw *testGateway) close(t *testing.T) {
@@ -324,7 +339,7 @@ func (gw *testGateway) serveWith(t *testing.T, access *uplink.Access, accessKey,
 	require.NoError(t, err)
 
 	router := mux.NewRouter()
-	api.New(gw.layer, credentialsProvider{accessKey: secretKey}, api.Config{},
+	api.New(gw.layer, credentialsProvider{accessKey: secretKey}, gw.config,
 		api.WithLogger(api.NewZapLogger(gw.planet.Log().Named("api")))).RegisterHandlers(router)
 	// miniogw finds the project in the request's context, like edge's middleware puts it.
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -357,7 +372,7 @@ func (gw *testGateway) serveBinary(t *testing.T, access *uplink.Access, accessKe
 		address := freeAddress(t)
 		client := createS3Client(address, accessKey, secretKey)
 
-		gateway, err := startGateway(t, gw.ctx, client, gw.exe, serialized, address, accessKey, secretKey, flags...)
+		gateway, err := startGateway(t, gw.ctx, client, gw.exe, serialized, address, accessKey, secretKey, gw.env, flags...)
 		if errAddressInUse.Has(err) && attempt < 3 {
 			continue
 		}
@@ -469,7 +484,7 @@ func httpGet(ctx context.Context, url string) (*http.Response, error) {
 	return http.DefaultClient.Do(req)
 }
 
-func startGateway(t *testing.T, ctx *testcontext.Context, client *s3.Client, exe, access, address, accessKey, secretKey string, moreFlags ...string) (*exec.Cmd, error) {
+func startGateway(t *testing.T, ctx *testcontext.Context, client *s3.Client, exe, access, address, accessKey, secretKey string, env []string, moreFlags ...string) (*exec.Cmd, error) {
 	args := append([]string{"run",
 		"--config-dir", ctx.Dir("gateway", accessKey),
 		"--access", access,
@@ -480,6 +495,7 @@ func startGateway(t *testing.T, ctx *testcontext.Context, client *s3.Client, exe
 	}, moreFlags...)
 
 	gateway := exec.Command(exe, args...)
+	gateway.Env = append(os.Environ(), env...)
 	processgroup.Setup(gateway)
 
 	log := zaptest.NewLogger(t)
