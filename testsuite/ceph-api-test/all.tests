@@ -1,5 +1,8 @@
 s3tests/functional/test_headers.py::test_object_create_bad_md5_invalid_short
 s3tests/functional/test_headers.py::test_object_create_bad_md5_bad
+s3tests/functional/test_headers.py::test_object_create_bad_md5_trailing_data
+s3tests/functional/test_headers.py::test_object_create_bad_md5_noncanonical_bits
+#(matches S3: an unsigned Content-MD5 is 403 AccessDenied) s3tests/functional/test_headers.py::test_object_create_bad_md5_urlsafe_alphabet
 s3tests/functional/test_headers.py::test_object_create_bad_md5_empty
 s3tests/functional/test_headers.py::test_object_create_bad_md5_none
 #(net/http) s3tests/functional/test_headers.py::test_object_create_bad_expect_mismatch
@@ -267,12 +270,14 @@ s3tests/functional/test_s3.py::test_object_set_get_metadata_overwrite_to_empty
 #(matches S3) s3tests/functional/test_s3.py::test_object_set_get_unicode_metadata
 s3tests/functional/test_s3.py::test_object_metadata_replaced_on_put
 s3tests/functional/test_s3.py::test_object_write_file
+s3tests/functional/test_s3.py::test_post_action_malformed_attributes
 #(anonymous access) s3tests/functional/test_s3.py::test_post_object_anonymous_request
 s3tests/functional/test_s3.py::test_post_object_authenticated_request
 s3tests/functional/test_s3.py::test_post_object_authenticated_no_content_type
 s3tests/functional/test_s3.py::test_post_object_authenticated_request_bad_access_key
 #(anonymous access) s3tests/functional/test_s3.py::test_post_object_set_success_code
 #(anonymous access) s3tests/functional/test_s3.py::test_post_object_set_invalid_success_code
+#(anonymous access) s3tests/functional/test_s3.py::test_post_object_set_non_numeric_success_code
 s3tests/functional/test_s3.py::test_post_object_upload_larger_than_chunk
 s3tests/functional/test_s3.py::test_post_object_set_key_from_filename
 s3tests/functional/test_s3.py::test_post_object_ignored_header
@@ -427,6 +432,10 @@ s3tests/functional/test_s3.py::test_object_copy_same_bucket
 s3tests/functional/test_s3.py::test_object_copy_verify_contenttype
 s3tests/functional/test_s3.py::test_object_copy_to_itself
 s3tests/functional/test_s3.py::test_object_copy_to_itself_with_metadata
+#(encryption) s3tests/functional/test_s3.py::test_object_copy_to_itself_sse_c
+#(encryption) s3tests/functional/test_s3.py::test_object_copy_to_itself_sse_kms
+#(encryption) s3tests/functional/test_s3.py::test_object_copy_to_itself_sse_kms_no_headers
+#(encryption) s3tests/functional/test_s3.py::test_object_copy_sse_c_and_sse_kms
 s3tests/functional/test_s3.py::test_object_copy_diff_bucket
 #(test harness) s3tests/functional/test_s3.py::test_object_copy_not_owned_bucket
 #(acl) s3tests/functional/test_s3.py::test_object_copy_not_owned_object_bucket
@@ -468,6 +477,7 @@ s3tests/functional/test_s3.py::test_list_multipart_upload
 s3tests/functional/test_s3.py::test_multipart_upload_missing_part
 s3tests/functional/test_s3.py::test_multipart_upload_incorrect_etag
 #(matches S3: a missing part is 416 InvalidPartNumber, not 400 InvalidPart) s3tests/functional/test_s3.py::test_multipart_get_part
+#(matches S3: a missing part is 416 InvalidPartNumber, not 400 InvalidPart) s3tests/functional/test_s3.py::test_multipart_get_part_storage_class
 #(encryption) s3tests/functional/test_s3.py::test_multipart_sse_c_get_part
 #(encryption) s3tests/functional/test_s3.py::test_multipart_sse_c_checksum_complete
 #(matches S3: a missing part is 416 InvalidPartNumber, not 400 InvalidPart) s3tests/functional/test_s3.py::test_multipart_single_get_part
@@ -522,6 +532,7 @@ s3tests/functional/test_s3.py::test_versioning_obj_create_versions_remove_all
 s3tests/functional/test_s3.py::test_versioning_obj_create_versions_remove_special_names
 s3tests/functional/test_s3.py::test_versioning_obj_create_overwrite_multipart
 s3tests/functional/test_s3.py::test_versioning_obj_list_marker
+#(null version) s3tests/functional/test_s3.py::test_versioning_obj_list_marker_null_delete_marker
 s3tests/functional/test_s3.py::test_versioning_copy_obj_version
 s3tests/functional/test_s3.py::test_versioning_multi_object_delete
 s3tests/functional/test_s3.py::test_versioning_multi_object_delete_with_marker
@@ -544,6 +555,8 @@ s3tests/functional/test_s3.py::test_versioned_concurrent_object_create_and_remov
 #(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_expiration_versioned_tags2
 #(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_expiration_noncur_tags1
 #(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_expiration_newer_noncurrent
+#(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_expiration_newer_noncurrent_page_boundary_null_current
+#(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_expiration_newer_noncurrent_page_boundary_null_noncurrent
 #(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_expiration_size_gt
 #(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_expiration_size_lt
 #(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_id_too_long
@@ -573,6 +586,7 @@ s3tests/functional/test_s3.py::test_versioned_concurrent_object_create_and_remov
 #(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_noncur_transition
 #(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_plain_null_version_current_transition
 #(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_cloud_transition
+#(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_cloud_transition_object_lock
 #(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_cloud_multiple_transition
 #(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_noncur_cloud_transition
 #(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_cloud_transition_large_obj
@@ -657,6 +671,9 @@ s3tests/functional/test_s3.py::test_put_obj_with_tags
 #(bucket policy) s3tests/functional/test_s3.py::test_delete_tags_obj_public
 #(version id in unversioned bucket) s3tests/functional/test_s3.py::test_versioning_bucket_atomic_upload_return_version_id
 #(version id in unversioned bucket) s3tests/functional/test_s3.py::test_versioning_bucket_multipart_upload_return_version_id
+#(bucket policy) s3tests/functional/test_s3.py::test_bucket_policy_condition_current_time
+#(bucket policy) s3tests/functional/test_s3.py::test_bucket_policy_condition_epoch_time_numeric
+#(bucket policy) s3tests/functional/test_s3.py::test_bucket_policy_condition_epoch_time_date
 #(bucket policy) s3tests/functional/test_s3.py::test_bucket_policy_get_obj_existing_tag
 #(bucket policy) s3tests/functional/test_s3.py::test_bucket_policy_get_obj_tagging_existing_tag
 #(bucket policy) s3tests/functional/test_s3.py::test_bucket_policy_put_obj_tagging_existing_tag
@@ -670,6 +687,7 @@ s3tests/functional/test_s3.py::test_put_obj_with_tags
 #(encryption) s3tests/functional/test_s3.py::test_put_obj_enc_conflict_s3_kms
 #(encryption) s3tests/functional/test_s3.py::test_put_obj_enc_conflict_bad_enc_kms
 #(encryption) s3tests/functional/test_s3.py::test_bucket_policy_put_obj_s3_noenc
+#(bucket policy) s3tests/functional/test_s3.py::test_bucket_policy_copy_obj_s3_noenc
 #(encryption) s3tests/functional/test_s3.py::test_bucket_policy_put_obj_s3_incorrect_algo_sse_s3
 #(encryption) s3tests/functional/test_s3.py::test_bucket_policy_put_obj_s3_kms
 #(encryption) s3tests/functional/test_s3.py::test_bucket_policy_put_obj_kms_noenc
@@ -715,10 +733,35 @@ s3tests/functional/test_s3.py::test_object_lock_uploading_obj
 s3tests/functional/test_s3.py::test_object_lock_changing_mode_from_governance_with_bypass
 s3tests/functional/test_s3.py::test_object_lock_changing_mode_from_governance_without_bypass
 s3tests/functional/test_s3.py::test_object_lock_changing_mode_from_compliance
+s3tests/functional/test_s3.py::test_object_lock_delete_object_with_compliance_retention
+s3tests/functional/test_s3.py::test_object_lock_delete_object_with_compliance_retention_bypass
+s3tests/functional/test_s3.py::test_object_lock_multi_delete_object_with_compliance_retention_bypass
+s3tests/functional/test_s3.py::test_object_lock_put_obj_retention_shorten_compliance_bypass
+s3tests/functional/test_s3.py::test_object_lock_put_obj_retention_extend_compliance
+s3tests/functional/test_s3.py::test_object_lock_compliance_retention_expiry
+#(matches S3: an empty retention with bypass removes it) s3tests/functional/test_s3.py::test_object_lock_put_obj_retention_remove
+s3tests/functional/test_s3.py::test_object_lock_put_object_mode_without_date
+s3tests/functional/test_s3.py::test_object_lock_put_object_date_without_mode
+s3tests/functional/test_s3.py::test_object_lock_put_object_past_retain_until
+s3tests/functional/test_s3.py::test_object_lock_default_retention_applied_days
+s3tests/functional/test_s3.py::test_object_lock_default_retention_applied_years
+s3tests/functional/test_s3.py::test_object_lock_default_retention_not_retroactive
+s3tests/functional/test_s3.py::test_object_lock_legal_hold_outlives_retention
+s3tests/functional/test_s3.py::test_object_lock_legal_hold_bypass_denied
+s3tests/functional/test_s3.py::test_object_lock_delete_marker_preserves_locked_version
+s3tests/functional/test_s3.py::test_object_lock_disable_lock_rejected
+s3tests/functional/test_s3.py::test_object_lock_copy_does_not_inherit_retention
+s3tests/functional/test_s3.py::test_object_lock_copy_into_default_retention_bucket
+s3tests/functional/test_s3.py::test_object_lock_multipart_with_compliance_retention
+#(bucket policy) s3tests/functional/test_s3.py::test_object_lock_bypass_denied_by_bucket_policy
+#(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_noncurrent_expiration_skips_locked_version
+#(lifecycle) s3tests/functional/test_s3.py::test_lifecycle_expiration_after_retention_lapses
 #(conditional writes) s3tests/functional/test_s3.py::test_copy_object_ifmatch_good
 #(conditional writes) s3tests/functional/test_s3.py::test_copy_object_ifmatch_failed
 s3tests/functional/test_s3.py::test_copy_object_ifnonematch_good
 s3tests/functional/test_s3.py::test_copy_object_ifnonematch_failed
+#(conditional writes) s3tests/functional/test_s3.py::test_copy_object_dest_if_match
+#(conditional writes) s3tests/functional/test_s3.py::test_copy_object_dest_if_none_match
 #(matches S3) s3tests/functional/test_s3.py::test_object_read_unreadable
 s3tests/functional/test_s3.py::test_get_bucket_policy_status
 #(acl) s3tests/functional/test_s3.py::test_get_public_acl_bucket_policy_status
@@ -740,6 +783,14 @@ s3tests/functional/test_s3.py::test_get_bucket_policy_status
 #(bucket policy) s3tests/functional/test_s3.py::test_multipart_upload_on_a_bucket_with_policy
 #(encryption) s3tests/functional/test_s3.py::test_put_bucket_encryption_s3
 #(encryption) s3tests/functional/test_s3.py::test_put_bucket_encryption_kms
+#(encryption) s3tests/functional/test_s3.py::test_put_bucket_encryption_missing_rule
+#(encryption) s3tests/functional/test_s3.py::test_put_bucket_encryption_missing_sse_algorithm
+#(encryption) s3tests/functional/test_s3.py::test_put_bucket_encryption_misspelled_sse_algorithm
+#(encryption) s3tests/functional/test_s3.py::test_put_bucket_encryption_misplaced_sse_algorithm
+#(encryption) s3tests/functional/test_s3.py::test_put_bucket_encryption_misspelled_rule
+#(encryption) s3tests/functional/test_s3.py::test_put_bucket_encryption_misspelled_blocked_encryption_types
+#(encryption) s3tests/functional/test_s3.py::test_put_bucket_encryption_misspelled_encryption_type
+#(encryption) s3tests/functional/test_s3.py::test_put_bucket_encryption_two_rules
 #(encryption) s3tests/functional/test_s3.py::test_get_bucket_encryption_s3
 #(encryption) s3tests/functional/test_s3.py::test_get_bucket_encryption_kms
 #(encryption) s3tests/functional/test_s3.py::test_delete_bucket_encryption_s3
@@ -757,6 +808,9 @@ s3tests/functional/test_s3.py::test_get_bucket_policy_status
 #(encryption) s3tests/functional/test_s3.py::test_sse_kms_default_upload_1kb
 #(encryption) s3tests/functional/test_s3.py::test_sse_kms_default_upload_1mb
 #(encryption) s3tests/functional/test_s3.py::test_sse_kms_default_upload_8mb
+#(encryption) s3tests/functional/test_s3.py::test_sse_kms_default_copy
+#(encryption) s3tests/functional/test_s3.py::test_sse_s3_default_copy
+#(encryption) s3tests/functional/test_s3.py::test_object_copy_to_itself_bucket_encryption
 #(encryption) s3tests/functional/test_s3.py::test_sse_s3_default_method_head
 #(encryption) s3tests/functional/test_s3.py::test_sse_s3_default_multipart_upload
 #(encryption) s3tests/functional/test_s3.py::test_sse_s3_default_post_object_authenticated_request

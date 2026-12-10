@@ -28,7 +28,7 @@ pushd "$WORK_DIR"
     cd s3-tests
     git remote add origin https://github.com/ceph/ceph.git
     git sparse-checkout set --no-cone /src/test/rgw/s3-tests/
-    git fetch -q --depth 1 --filter=blob:none origin ecfe96faab9a46d00ab3c2e74897c8656c28e1a1
+    git fetch -q --depth 1 --filter=blob:none origin 5ce04785d4e1c5d0f6e68fd804e9c1d8d4ff9d09
     git checkout -q FETCH_HEAD
     cd src/test/rgw/s3-tests
 
