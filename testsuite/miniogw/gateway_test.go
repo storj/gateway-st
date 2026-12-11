@@ -3620,7 +3620,16 @@ func TestCompleteMultipartUpload(t *testing.T) {
 		require.Equal(t, completeInfo.ETag, obj.ETag)
 		require.Equal(t, expectedMetadata, obj.UserDefined)
 
-		_, err = layer.CompleteMultipartUpload(ctx, testBucket, testFile, uploadID, completeParts, minio.ObjectOptions{})
+		// A completion retried after its response was lost has no upload to
+		// find. The parts compute the ETag of the object the first completion
+		// created, so the retry is answered with that object.
+		retryInfo, err := layer.CompleteMultipartUpload(ctx, testBucket, testFile, uploadID, completeParts, minio.ObjectOptions{})
+		require.NoError(t, err)
+		require.Equal(t, completeInfo.ETag, retryInfo.ETag)
+
+		// Parts that don't match the object are not the completion that
+		// created it.
+		_, err = layer.CompleteMultipartUpload(ctx, testBucket, testFile, uploadID, nil, minio.ObjectOptions{})
 		require.ErrorIs(t, err, minio.InvalidUploadID{Bucket: testBucket, Object: testFile, UploadID: uploadID})
 	})
 }

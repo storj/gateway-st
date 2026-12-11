@@ -2446,9 +2446,6 @@ func (api *API) CompleteMultipartUploadHandler(w http.ResponseWriter, r *http.Re
 	// response and crash the process.
 	defer stopKeepAlive()
 
-	// TODO: S3 answers a repeated CompleteMultipartUpload of an upload it just completed with
-	// success, but the object layer no longer knows the upload and returns NoSuchUpload (ceph's
-	// test_multipart_upload and test_multipart_upload_small).
 	objInfo, err := api.objectAPI.CompleteMultipartUpload(ctx, bucketName, objectKey, uploadID, parts, objectlayer.ObjectOptions{
 		IfNoneMatch:       r.Header.Values(xhttp.IfNoneMatch),
 		ChecksumType:      checksumType,

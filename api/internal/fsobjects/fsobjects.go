@@ -1525,6 +1525,13 @@ func (l *Layer) CompleteMultipartUpload(ctx context.Context, bucket, object, upl
 	meta, err := l.readUpload(bucket, object, uploadID)
 	l.mu.Unlock()
 	if err != nil {
+		// The upload is gone once it's completed, so a completion retried with the parts that
+		// created the object is answered from the object, like miniogw does.
+		if errors.As(err, new(objectlayer.InvalidUploadID)) {
+			if info, err := l.GetObjectInfo(ctx, bucket, object, objectlayer.ObjectOptions{}); err == nil && info.ETag == objectlayer.MultipartETag(parts) {
+				return info, nil
+			}
+		}
 		return objectlayer.ObjectInfo{}, err
 	}
 
