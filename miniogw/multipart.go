@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +52,11 @@ func (layer *gatewayLayer) ListMultipartUploads(ctx context.Context, bucket, pre
 		return objectlayer.ListMultipartsInfo{}, objectlayer.NotImplemented{Message: fmt.Sprintf("Unsupported delimiter: %q", delimiter)}
 	}
 
+	marker, err := layer.validateUploadIDMarker(ctx, bucket, keyMarker, uploadIDMarker)
+	if err != nil {
+		return objectlayer.ListMultipartsInfo{}, err
+	}
+
 	recursive := delimiter == ""
 
 	var fetchedCount int64
@@ -65,9 +71,27 @@ func (layer *gatewayLayer) ListMultipartUploads(ctx context.Context, bucket, pre
 		ek.Event("ListMultipartUploads", tags...)
 	}()
 
+	// With a delimiter, S3 skips the rest of the key marker's folder instead of continuing
+	// inside the key marker's uploads.
+	cursor := strings.TrimPrefix(keyMarker, prefix)
+	if delimiter != "" && keyMarker != "" && uploadIDMarker != "" {
+		folder := keyMarker + delimiter
+		if commonPrefix, ok := collapseKey(prefix, delimiter, keyMarker); ok {
+			folder = commonPrefix
+		}
+		if strings.HasPrefix(folder, prefix) {
+			relative := strings.TrimPrefix(folder, prefix)
+			if relative != "" {
+				// The cursor is exclusive, but a folder is a prefix rather than a key, so
+				// advance to the first key after every key in the folder.
+				cursor = relative[:len(relative)-1] + string(relative[len(relative)-1]+1)
+			}
+		}
+	}
+
 	list := project.ListUploads(ctx, bucket, &uplink.ListUploadsOptions{
 		Prefix:    prefix,
-		Cursor:    strings.TrimPrefix(keyMarker, prefix),
+		Cursor:    cursor,
 		Recursive: recursive,
 		System:    true,
 		// AWS S3 ListMultipartUploads doesn't include metadata in the response.
@@ -78,50 +102,79 @@ func (layer *gatewayLayer) ListMultipartUploads(ctx context.Context, bucket, pre
 	limit := limitResultsWithAlignment(maxUploads, layer.compatibilityConfig.MaxUploadsLimit)
 
 	var items []*uplink.UploadInfo
-	for len(items) < limit && list.Next() {
-		items = append(items, list.Item())
-	}
-	if list.Err() != nil {
-		return result, convertMultipartError(list.Err(), bucket, "", "")
+	var nextKeyMarker, nextUploadIDMarker string
+	// The listing's key cursor skips the uploads of keyMarker, which upload-id-marker asks to
+	// continue, so fetch them separately and put them before the uploads of the keys after
+	// keyMarker. The cursor only works for the whole bucket and slash-terminated prefixes.
+	keyCursor := prefix == "" || strings.HasSuffix(prefix, "/")
+	if limit > 0 && keyCursor && delimiter == "" && keyMarker != "" && uploadIDMarker != "" && strings.HasPrefix(keyMarker, prefix) && !strings.HasSuffix(keyMarker, "/") {
+		maxItems := maxSameKeyUploadsFactor * layer.compatibilityConfig.MaxUploadsLimit
+		if maxItems < limit {
+			maxItems = limit
+		}
+		var more bool
+		items, more, err = layer.uploadsAfter(ctx, project, bucket, keyMarker, marker, uploadIDMarker, maxItems)
+		if err != nil {
+			return result, convertMultipartError(err, bucket, "", "")
+		}
+		if (more || len(items) > limit) && len(items) > 0 {
+			if len(items) > limit {
+				items = items[:limit]
+			}
+			// The page ends in the middle of keyMarker's uploads, which the markers continue
+			// from.
+			nextKeyMarker = keyMarker
+			nextUploadIDMarker = items[len(items)-1].UploadID
+		}
 	}
 
-	more := list.Next()
-	// The next page starts after NextKeyMarker, so a page must not end in the middle of a key's
-	// uploads.
-	if more && len(items) > 0 && list.Item().Key == items[len(items)-1].Key {
-		key := list.Item().Key
-		n := len(items)
-		for n > 0 && items[n-1].Key == key {
-			n--
+	if nextUploadIDMarker == "" {
+		for len(items) < limit && list.Next() {
+			items = append(items, list.Item())
 		}
-		if n > 0 {
-			items = items[:n]
-		} else {
-			// The page holds only uploads of this key, so it ends after all of them, even when
-			// there are more than maxUploads. Returning NextUploadIdMarker instead needs uplink to
-			// list from an upload (https://github.com/storj/gateway-mt/issues/213).
-			//
-			// The page is capped to bound the memory and satellite requests of a key with many
-			// uploads. The uploads past the cap aren't listed.
-			maxItems := maxSameKeyUploadsFactor * layer.compatibilityConfig.MaxUploadsLimit
-			for more && list.Item().Key == key && len(items) < maxItems {
-				items = append(items, list.Item())
-				more = list.Next()
+		if list.Err() != nil {
+			return result, convertMultipartError(list.Err(), bucket, "", "")
+		}
+
+		more := list.Next()
+		// The next page starts after NextKeyMarker, so a page must not end in the middle of a
+		// key's uploads.
+		if more && len(items) > 0 && list.Item().Key == items[len(items)-1].Key {
+			key := list.Item().Key
+			n := len(items)
+			for n > 0 && items[n-1].Key == key {
+				n--
 			}
-			if more && list.Item().Key == key {
-				mon.Event("ListMultipartUploads_same_key_truncated")
+			if n > 0 {
+				items = items[:n]
+			} else {
+				// The page holds only uploads of this key, so it ends after all of them, even when
+				// there are more than maxUploads.
+				//
+				// The page is capped to bound the memory and satellite requests of a key with many
+				// uploads. The uploads past the cap aren't listed.
+				maxItems := maxSameKeyUploadsFactor * layer.compatibilityConfig.MaxUploadsLimit
+				for more && list.Item().Key == key && len(items) < maxItems {
+					items = append(items, list.Item())
+					more = list.Next()
+				}
+				if more && list.Item().Key == key {
+					mon.Event("ListMultipartUploads_same_key_truncated")
+				}
 			}
 		}
-	}
-	if list.Err() != nil {
-		return result, convertMultipartError(list.Err(), bucket, "", "")
+		if list.Err() != nil {
+			return result, convertMultipartError(list.Err(), bucket, "", "")
+		}
+		if more && len(items) > 0 {
+			nextKeyMarker = items[len(items)-1].Key
+		}
 	}
 	fetchedCount = int64(len(items))
 
 	var (
-		nextKeyMarker string
-		uploads       []objectlayer.MultipartInfo
-		prefixes      []string
+		uploads  []objectlayer.MultipartInfo
+		prefixes []string
 	)
 	for _, object := range items {
 		if object.IsPrefix {
@@ -137,22 +190,89 @@ func (layer *gatewayLayer) ListMultipartUploads(ctx context.Context, bucket, pre
 		}
 		uploads = append(uploads, info)
 	}
-	if more && len(items) > 0 {
-		nextKeyMarker = items[len(items)-1].Key
+
+	return objectlayer.ListMultipartsInfo{
+		KeyMarker:          keyMarker,
+		NextKeyMarker:      nextKeyMarker,
+		UploadIDMarker:     uploadIDMarker,
+		NextUploadIDMarker: nextUploadIDMarker,
+		MaxUploads:         maxUploads,
+		IsTruncated:        nextKeyMarker != "" || nextUploadIDMarker != "",
+		Uploads:            uploads,
+		Prefix:             prefix,
+		Delimiter:          delimiter,
+		CommonPrefixes:     prefixes,
+	}, nil
+}
+
+// validateUploadIDMarker returns the parsed upload ID marker, or an
+// InvalidArgument error if it isn't an upload ID of keyMarker's key.
+func (layer *gatewayLayer) validateUploadIDMarker(ctx context.Context, bucket, keyMarker, uploadIDMarker string) (*streamidpb.StreamID, error) {
+	if keyMarker == "" || uploadIDMarker == "" {
+		return nil, nil
 	}
 
-	// TODO: support NextUploadID (https://github.com/storj/gateway-mt/issues/213)
-	return objectlayer.ListMultipartsInfo{
-		KeyMarker:      keyMarker,
-		NextKeyMarker:  nextKeyMarker,
-		UploadIDMarker: uploadIDMarker,
-		MaxUploads:     maxUploads,
-		IsTruncated:    nextKeyMarker != "",
-		Uploads:        uploads,
-		Prefix:         prefix,
-		Delimiter:      delimiter,
-		CommonPrefixes: prefixes,
-	}, nil
+	invalid := objectlayer.InvalidArgument{Bucket: bucket, Object: keyMarker, Err: errs.New("Invalid uploadId marker")}
+	id, ok := parseUploadID(uploadIDMarker)
+	if !ok || string(id.Bucket) != bucket {
+		return nil, invalid
+	}
+	store, err := encryptionStore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	encKey, err := encryption.EncryptPathWithStoreCipher(bucket, paths.NewUnencrypted(keyMarker), store)
+	if err != nil {
+		return nil, ConvertError(err, bucket, keyMarker)
+	}
+	if string(id.EncryptedObjectKey) != encKey.Raw() {
+		return nil, invalid
+	}
+	return id, nil
+}
+
+// uploadCreated returns the upload's creation time, which the upload ID carries. Uploads
+// listed without system metadata fall back to the listing's creation date.
+func uploadCreated(upload *uplink.UploadInfo) time.Time {
+	if id, ok := parseUploadID(upload.UploadID); ok && !id.CreationDate.IsZero() {
+		return id.CreationDate
+	}
+	return upload.System.Created
+}
+
+// uploadsAfter returns the uploads of key that were created after the marker, up to maxUploads
+// of them, sorted by creation time. S3 orders a key's uploads by creation time, not upload ID.
+// more reports whether there are more uploads of key past that limit.
+func (layer *gatewayLayer) uploadsAfter(ctx context.Context, project *uplink.Project, bucket, key string, marker *streamidpb.StreamID, uploadIDMarker string, maxUploads int) (uploads []*uplink.UploadInfo, more bool, err error) {
+	list := project.ListUploads(ctx, bucket, &uplink.ListUploadsOptions{
+		Prefix:    key,
+		Recursive: true,
+		System:    true,
+	})
+	for list.Next() {
+		if item := list.Item(); item.Key == key {
+			uploads = append(uploads, item)
+		}
+	}
+	if list.Err() != nil {
+		return nil, false, list.Err()
+	}
+
+	markerCreated := marker.CreationDate
+	slices.SortFunc(uploads, func(a, b *uplink.UploadInfo) int {
+		if cmp := uploadCreated(a).Compare(uploadCreated(b)); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.UploadID, b.UploadID)
+	})
+	uploads = slices.DeleteFunc(uploads, func(upload *uplink.UploadInfo) bool {
+		created := uploadCreated(upload)
+		return created.Before(markerCreated) || created.Equal(markerCreated) && upload.UploadID <= uploadIDMarker
+	})
+	if len(uploads) > maxUploads {
+		return uploads[:maxUploads], true, nil
+	}
+	return uploads, false, nil
 }
 
 func (layer *gatewayLayer) NewMultipartUpload(ctx context.Context, bucket, object string, opts objectlayer.ObjectOptions) (_ objectlayer.NewMultipartUploadResult, err error) {

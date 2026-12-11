@@ -8,12 +8,17 @@
 package streamidpb
 
 import (
+	"time"
+
 	picobuf "storj.io/picobuf"
+	picoconv "storj.io/picobuf/picoconv"
 )
 
 type StreamID struct {
 	Bucket             []byte            `json:"bucket,omitzero"`
 	EncryptedObjectKey []byte            `json:"encrypted_object_key,omitzero"`
+	Version            int64             `json:"version,omitzero"`
+	CreationDate       time.Time         `json:"creation_date,omitzero"`
 	StreamId           []byte            `json:"stream_id,omitzero"`
 	Checksum           *StreamIDChecksum `json:"checksum,omitzero"`
 	XXX_unrecognized   []byte            `json:"-"`
@@ -25,6 +30,8 @@ func (m *StreamID) Encode(c *picobuf.Encoder) bool {
 	}
 	c.Bytes(1, &m.Bucket)
 	c.Bytes(2, &m.EncryptedObjectKey)
+	c.Int64(3, &m.Version)
+	(*picoconv.Timestamp)(&m.CreationDate).PicoEncode(c, 5)
 	c.Bytes(10, &m.StreamId)
 	if m.Checksum != nil {
 		c.Message(18, m.Checksum.Encode)
@@ -39,6 +46,10 @@ func (m *StreamID) Decode(c *picobuf.Decoder) {
 	}
 	c.Bytes(1, &m.Bucket)
 	c.Bytes(2, &m.EncryptedObjectKey)
+	c.Int64(3, &m.Version)
+	if c.MatchField(5, 2) {
+		(*picoconv.Timestamp)(&m.CreationDate).PicoDecode(c, 5)
+	}
 	c.Bytes(10, &m.StreamId)
 	c.Message(18, func(c *picobuf.Decoder) {
 		if m.Checksum == nil {
