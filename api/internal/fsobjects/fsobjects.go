@@ -38,6 +38,10 @@ const (
 	// maxKeysLimit and maxUploadsLimit are miniogw's default listing limits.
 	maxKeysLimit    = 1000
 	maxUploadsLimit = 1000
+
+	// nullVersionID is the version ID S3 uses for an object's unversioned version.
+	nullVersionID = "null"
+
 	// minPartSize is miniogw's default minimum size of a part other than the last one.
 	minPartSize = 5 << 20
 
@@ -365,6 +369,12 @@ func (l *Layer) readVersion(bucket, key, versionID string) (objectMeta, int, err
 	if err != nil {
 		return objectMeta{}, 0, err
 	}
+	if versionID == nullVersionID {
+		versionID, err = nullVersion(meta)
+		if err != nil {
+			return objectMeta{}, 0, err
+		}
+	}
 	i := 0
 	if versionID != "" {
 		i = slices.IndexFunc(meta.Versions, func(v versionMeta) bool { return v.VersionID == versionID })
@@ -379,6 +389,16 @@ func (l *Layer) readVersion(bucket, key, versionID string) (objectMeta, int, err
 		return objectMeta{}, 0, objectlayer.MethodNotAllowed{Bucket: bucket, Object: key}
 	}
 	return meta, i, nil
+}
+
+// nullVersion returns the version ID of meta's null version, which is the version written while
+// versioning was off. It's meta's latest version unless a versioned version is newer, so the
+// layer can find it only then.
+func nullVersion(meta objectMeta) (string, error) {
+	if len(meta.Versions) == 0 || meta.Versions[0].Versioned || meta.Versions[0].DeleteMarker {
+		return "", objectlayer.NotImplemented{Message: "the null version of an object with a newer version"}
+	}
+	return meta.Versions[0].VersionID, nil
 }
 
 // readUpload returns the upload's metadata. The caller must hold l.mu.
@@ -1126,6 +1146,12 @@ func (l *Layer) deleteObject(bucket, object, versionID string, bypassGovernance 
 	}
 	if err != nil {
 		return deleted{}, err
+	}
+	if versionID == nullVersionID && len(meta.Versions) > 0 {
+		versionID, err = nullVersion(meta)
+		if err != nil {
+			return deleted{}, err
+		}
 	}
 
 	if versionID != "" || bucketMeta.Versioning == "" {

@@ -2341,8 +2341,8 @@ func TestVersionIDValidation(t *testing.T) {
 			expStatus int
 			expCode   string
 		}{
-			// The object layer can't address the null version.
-			{versionID: "null", expStatus: http.StatusNotImplemented, expCode: "NotImplemented"},
+			// Like any version ID, the null version reaches the object layer, which resolves it.
+			{versionID: "null", expStatus: http.StatusForbidden, expCode: "AccessDenied"},
 			{versionID: "", expStatus: http.StatusBadRequest, expCode: "InvalidArgument"},
 			{versionID: "00000000-0000-0000-0000-000000000001", expStatus: http.StatusBadRequest, expCode: "InvalidArgument"},
 			{versionID: "garbage", expStatus: http.StatusBadRequest, expCode: "InvalidArgument"},
