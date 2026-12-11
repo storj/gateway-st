@@ -536,9 +536,9 @@ func (layer *gatewayLayer) GetObjectNInfo(ctx context.Context, bucket, object st
 		return nil, err
 	}
 
-	version, err := decodeVersionID(opts.VersionID)
+	version, err := layer.resolveVersionID(ctx, project, bucket, object, opts.VersionID)
 	if err != nil {
-		return nil, ConvertError(err, bucket, object)
+		return nil, convertReadError(err, bucket, object, opts.VersionID)
 	}
 
 	var objectInfo objectlayer.ObjectInfo
@@ -647,9 +647,9 @@ func (layer *gatewayLayer) GetObjectInfo(ctx context.Context, bucket, objectPath
 		return objectlayer.ObjectInfo{}, err
 	}
 
-	version, err := decodeVersionID(opts.VersionID)
+	version, err := layer.resolveVersionID(ctx, project, bucket, objectPath, opts.VersionID)
 	if err != nil {
-		return objectlayer.ObjectInfo{}, ConvertError(err, bucket, objectPath)
+		return objectlayer.ObjectInfo{}, convertReadError(err, bucket, objectPath, opts.VersionID)
 	}
 
 	// Parts cost another request, so they're only listed when asked for.
@@ -1036,9 +1036,13 @@ func (layer *gatewayLayer) DeleteObject(ctx context.Context, bucket, objectPath 
 		return objectlayer.ObjectInfo{}, err
 	}
 
-	version, err := decodeVersionID(opts.VersionID)
+	version, ok, err := layer.resolveDeleteVersionID(ctx, project, bucket, objectPath, opts.VersionID)
 	if err != nil {
 		return objectlayer.ObjectInfo{}, ConvertError(err, bucket, objectPath)
+	}
+	if !ok {
+		// S3 answers a delete of a version that doesn't exist without changing anything.
+		return objectlayer.ObjectInfo{}, nil
 	}
 
 	delOpts := &metaclient.DeleteObjectOptions{BypassGovernanceRetention: opts.BypassGovernanceRetention}
@@ -1296,7 +1300,7 @@ func (layer *gatewayLayer) GetObjectTags(ctx context.Context, bucket, objectPath
 		return nil, err
 	}
 
-	version, err := decodeVersionID(opts.VersionID)
+	version, err := layer.resolveVersionID(ctx, project, bucket, objectPath, opts.VersionID)
 	if err != nil {
 		return nil, ConvertError(err, bucket, objectPath)
 	}
@@ -1442,7 +1446,7 @@ func (layer *gatewayLayer) GetObjectLegalHold(ctx context.Context, bucketName, o
 		return nil, ConvertError(err, bucketName, object)
 	}
 
-	versionID, err := decodeVersionID(version)
+	versionID, err := layer.resolveVersionID(ctx, project, bucketName, object, version)
 	if err != nil {
 		return nil, ConvertError(err, bucketName, object)
 	}
@@ -1472,7 +1476,7 @@ func (layer *gatewayLayer) SetObjectLegalHold(ctx context.Context, bucketName, o
 		return ConvertError(err, bucketName, object)
 	}
 
-	versionID, err := decodeVersionID(version)
+	versionID, err := layer.resolveVersionID(ctx, project, bucketName, object, version)
 	if err != nil {
 		return ConvertError(err, bucketName, object)
 	}
@@ -1500,7 +1504,7 @@ func (layer *gatewayLayer) GetObjectRetention(ctx context.Context, bucketName, o
 		return nil, ConvertError(err, bucketName, object)
 	}
 
-	versionID, err := decodeVersionID(version)
+	versionID, err := layer.resolveVersionID(ctx, project, bucketName, object, version)
 	if err != nil {
 		return nil, ConvertError(err, bucketName, object)
 	}
@@ -1542,7 +1546,7 @@ func (layer *gatewayLayer) SetObjectRetention(ctx context.Context, bucketName, o
 		retention.RetainUntil = opts.Retention.RetainUntilDate
 	}
 
-	versionID, err := decodeVersionID(version)
+	versionID, err := layer.resolveVersionID(ctx, project, bucketName, object, version)
 	if err != nil {
 		return ConvertError(err, bucketName, object)
 	}
@@ -2166,6 +2170,93 @@ func decodeVersionID(versionID string) ([]byte, error) {
 
 	version, err := hex.DecodeString(versionID)
 	return version, err
+}
+
+// nullVersionID is the version ID S3 uses for an object's unversioned version.
+const nullVersionID = "null"
+
+// resolveVersionID returns the stream version that versionID names. The null version is an
+// object's unversioned version, which a version listing finds even when a versioned version is
+// newer; without a version ID, the object layer addresses the latest version.
+func (layer *gatewayLayer) resolveVersionID(ctx context.Context, project *uplink.Project, bucket, object, versionID string) ([]byte, error) {
+	if versionID != nullVersionID {
+		return decodeVersionID(versionID)
+	}
+
+	// The null version is the latest version unless a versioned version is newer. It is then
+	// addressed as the latest version, without a listing.
+	info, err := versioned.StatObject(ctx, project, bucket, object, nil)
+	switch {
+	case err == nil && !info.IsVersioned:
+		return nil, nil
+	case err != nil && !errors.Is(err, uplink.ErrObjectNotFound):
+		return nil, err
+	}
+
+	version, ok, err := nullVersion(ctx, project, bucket, object)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, objectlayer.VersionNotFound{Bucket: bucket, Object: object, VersionID: nullVersionID}
+	}
+	return version, nil
+}
+
+// resolveDeleteVersionID returns the stream version that deleting versionID removes and whether
+// the delete has anything to remove. A bucket that was never versioned has only the null version,
+// so deleting it without a version removes it; otherwise the version listing names the null
+// version, which also finds it under newer versions.
+func (layer *gatewayLayer) resolveDeleteVersionID(ctx context.Context, project *uplink.Project, bucket, object, versionID string) (version []byte, ok bool, err error) {
+	if versionID != nullVersionID {
+		version, err = decodeVersionID(versionID)
+		return version, true, err
+	}
+
+	versioning, err := layer.GetBucketVersioning(ctx, bucket)
+	if err != nil {
+		return nil, false, err
+	}
+	if versioning.Status == "" {
+		return nil, true, nil
+	}
+	version, ok, err = nullVersion(ctx, project, bucket, object)
+	return version, ok, err
+}
+
+// nullVersion returns the stream version of an object's null version, which S3 addresses as
+// versionId=null, and whether it exists. The object layer exposes only the latest version by a
+// versionless read, so the null version below a newer version is found by a version listing of
+// the object's parent path. The listing is not ordered by plaintext key, so it is scanned to the
+// end rather than stopped at the object.
+func nullVersion(ctx context.Context, project *uplink.Project, bucket, object string) ([]byte, bool, error) {
+	prefix := object[:strings.LastIndex(object, "/")+1]
+	var cursor string
+	var versionCursor []byte
+	for {
+		items, more, err := versioned.ListObjectVersions(ctx, project, bucket, &versioned.ListObjectVersionsOptions{
+			Prefix:        prefix,
+			Cursor:        cursor,
+			VersionCursor: versionCursor,
+			Recursive:     true,
+			System:        true,
+			Limit:         1000,
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		for _, item := range items {
+			if prefix+item.Key == object && !item.IsVersioned {
+				return item.Version, true, nil
+			}
+		}
+		if !more || len(items) == 0 {
+			return nil, false, nil
+		}
+		last := items[len(items)-1]
+		cursor = last.Key
+		versionCursor = last.Version
+	}
 }
 
 func encodeVersionID(version []byte) string {
