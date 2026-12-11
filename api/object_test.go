@@ -1466,3 +1466,101 @@ func TestWritesIgnoreIfMatch(t *testing.T) {
 	require.Contains(t, resp.Body, "<Deleted><Key>batch</Key></Deleted>")
 	require.Equal(t, http.StatusNotFound, serve(t, objectAPI, http.MethodHead, "/bucket/batch", nil, nil).StatusCode)
 }
+
+// TestNullVersion checks that versionId=null addresses the object's unversioned version.
+func TestNullVersion(t *testing.T) {
+	objectAPI := fsobjects.New(t.TempDir())
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket", nil, nil).StatusCode)
+
+	data := []byte("hello world")
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket/key", nil, data).StatusCode)
+
+	resp := serve(t, objectAPI, http.MethodGet, "/bucket/key?versionId=null", nil, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+	require.Equal(t, string(data), resp.Body)
+
+	// The null version is the object's latest version after versioning is enabled, and deleting
+	// it removes the object.
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket?versioning", nil,
+		[]byte(`<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>`)).StatusCode)
+	require.Equal(t, http.StatusNoContent, serve(t, objectAPI, http.MethodDelete, "/bucket/key?versionId=null", nil, nil).StatusCode)
+	require.Equal(t, http.StatusNotFound, serve(t, objectAPI, http.MethodGet, "/bucket/key", nil, nil).StatusCode)
+
+	// A versioned version above the null version doesn't hide it.
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket?versioning", nil,
+		[]byte(`<VersioningConfiguration><Status>Suspended</Status></VersioningConfiguration>`)).StatusCode)
+	nullData := []byte("null version")
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket/key2", nil, nullData).StatusCode)
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket?versioning", nil,
+		[]byte(`<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>`)).StatusCode)
+	newData := []byte("newer version")
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket/key2", nil, newData).StatusCode)
+
+	resp = serve(t, objectAPI, http.MethodGet, "/bucket/key2?versionId=null", nil, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+	require.Equal(t, string(nullData), resp.Body)
+	resp = serve(t, objectAPI, http.MethodGet, "/bucket/key2", nil, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+	require.Equal(t, string(newData), resp.Body)
+
+	// Deleting the null version leaves the newer version.
+	require.Equal(t, http.StatusNoContent, serve(t, objectAPI, http.MethodDelete, "/bucket/key2?versionId=null", nil, nil).StatusCode)
+	resp = serve(t, objectAPI, http.MethodGet, "/bucket/key2?versionId=null", nil, nil)
+	require.Equal(t, http.StatusNotFound, resp.StatusCode, resp.Body)
+	require.Contains(t, resp.Body, "<Code>NoSuchVersion</Code>")
+	resp = serve(t, objectAPI, http.MethodGet, "/bucket/key2", nil, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+	require.Equal(t, string(newData), resp.Body)
+
+	// A null delete marker below a newer version is addressable too.
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket?versioning", nil,
+		[]byte(`<VersioningConfiguration><Status>Suspended</Status></VersioningConfiguration>`)).StatusCode)
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket/key3", nil, data).StatusCode)
+	require.Equal(t, http.StatusNoContent, serve(t, objectAPI, http.MethodDelete, "/bucket/key3", nil, nil).StatusCode)
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket?versioning", nil,
+		[]byte(`<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>`)).StatusCode)
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket/key3", nil, newData).StatusCode)
+
+	resp = serve(t, objectAPI, http.MethodGet, "/bucket/key3?versionId=null", nil, nil)
+	require.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode, resp.Body)
+	require.Equal(t, "true", resp.Header.Get("X-Amz-Delete-Marker"))
+	require.Equal(t, "null", resp.Header.Get("X-Amz-Version-Id"))
+
+	// Deleting the null delete marker removes only it.
+	require.Equal(t, http.StatusNoContent, serve(t, objectAPI, http.MethodDelete, "/bucket/key3?versionId=null", nil, nil).StatusCode)
+	resp = serve(t, objectAPI, http.MethodGet, "/bucket/key3", nil, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+	require.Equal(t, string(newData), resp.Body)
+	// DeleteObjects addresses the null version by name too. In a bucket that was never versioned,
+	// that removes the object.
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/plain", nil, nil).StatusCode)
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/plain/key", nil, data).StatusCode)
+	deleteBody := []byte(`<Delete><Object><Key>key</Key><VersionId>null</VersionId></Object></Delete>`)
+	deleteSum := md5.Sum(deleteBody)
+	resp = serve(t, objectAPI, http.MethodPost, "/plain?delete", http.Header{"Content-Md5": {base64.StdEncoding.EncodeToString(deleteSum[:])}}, deleteBody)
+	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+	require.Contains(t, resp.Body, "<Deleted><Key>key</Key>")
+	require.NotContains(t, resp.Body, "<Error>")
+	require.Equal(t, http.StatusNotFound, serve(t, objectAPI, http.MethodHead, "/plain/key", nil, nil).StatusCode)
+
+	// DeleteObjects addresses the null version below a newer version too.
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket?versioning", nil,
+		[]byte(`<VersioningConfiguration><Status>Suspended</Status></VersioningConfiguration>`)).StatusCode)
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket/key4", nil, nullData).StatusCode)
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket?versioning", nil,
+		[]byte(`<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>`)).StatusCode)
+	require.Equal(t, http.StatusOK, serve(t, objectAPI, http.MethodPut, "/bucket/key4", nil, newData).StatusCode)
+
+	versionedDeleteBody := []byte(`<Delete><Object><Key>key4</Key><VersionId>null</VersionId></Object></Delete>`)
+	versionedDeleteSum := md5.Sum(versionedDeleteBody)
+	resp = serve(t, objectAPI, http.MethodPost, "/bucket?delete", http.Header{"Content-Md5": {base64.StdEncoding.EncodeToString(versionedDeleteSum[:])}}, versionedDeleteBody)
+	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+	require.Contains(t, resp.Body, "<Deleted><Key>key4</Key><VersionId>null</VersionId></Deleted>")
+	require.NotContains(t, resp.Body, "<Error>")
+	resp = serve(t, objectAPI, http.MethodGet, "/bucket/key4?versionId=null", nil, nil)
+	require.Equal(t, http.StatusNotFound, resp.StatusCode, resp.Body)
+	require.Contains(t, resp.Body, "<Code>NoSuchVersion</Code>")
+	resp = serve(t, objectAPI, http.MethodGet, "/bucket/key4", nil, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, resp.Body)
+	require.Equal(t, string(newData), resp.Body)
+}

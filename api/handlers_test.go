@@ -2341,8 +2341,8 @@ func TestVersionIDValidation(t *testing.T) {
 			expStatus int
 			expCode   string
 		}{
-			// The object layer can't address the null version.
-			{versionID: "null", expStatus: http.StatusNotImplemented, expCode: "NotImplemented"},
+			// Like any version ID, the null version reaches the object layer, which resolves it.
+			{versionID: "null", expStatus: http.StatusForbidden, expCode: "AccessDenied"},
 			{versionID: "", expStatus: http.StatusBadRequest, expCode: "InvalidArgument"},
 			{versionID: "00000000-0000-0000-0000-000000000001", expStatus: http.StatusBadRequest, expCode: "InvalidArgument"},
 			{versionID: "garbage", expStatus: http.StatusBadRequest, expCode: "InvalidArgument"},
@@ -2401,12 +2401,13 @@ func TestDeleteObjectsVersionIDs(t *testing.T) {
 	require.Equal(t, []objectlayer.ObjectToDelete{
 		{ObjectName: "latest"},
 		{ObjectName: "valid", VersionID: "00000000000000000000000000000001"},
+		{ObjectName: "null", VersionID: "null"},
 		{ObjectName: "both"},
 	}, got)
 	require.Contains(t, resp.Body, "<Deleted><Key>latest</Key></Deleted>")
 	require.Contains(t, resp.Body, "<Deleted><Key>valid</Key><VersionId>00000000000000000000000000000001</VersionId></Deleted>")
+	require.Contains(t, resp.Body, "<Deleted><Key>null</Key><VersionId>null</VersionId></Deleted>")
 	require.Contains(t, resp.Body, "<Deleted><Key>both</Key></Deleted>")
-	require.Contains(t, resp.Body, "<Error><Key>null</Key><VersionId>null</VersionId><Code>NotImplemented</Code>")
 	// S3 reports an empty or malformed version ID as a version that doesn't exist.
 	require.Contains(t, resp.Body, "<Error><Key>dashed</Key><VersionId>00000000-0000-0000-0000-000000000001</VersionId><Code>NoSuchVersion</Code><Message>The specified version does not exist.</Message></Error>")
 	require.Contains(t, resp.Body, "<Error><Key>garbage</Key><VersionId>garbage</VersionId><Code>NoSuchVersion</Code>")
